@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'cloud/cloud_sync.dart';
 import 'data/store.dart';
 import 'ui/shell.dart';
 
@@ -11,6 +12,10 @@ Future<void> main() async {
     await store.init();
   } catch (e) {
     startError = e;
+  }
+  if (startError == null) {
+    cloudSync = CloudSync(store);
+    await cloudSync!.init();
   }
   runApp(StoreScope(store: store, child: PosApp(startError: startError)));
 }

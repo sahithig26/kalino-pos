@@ -3,12 +3,21 @@ import '../util/format.dart';
 
 /// One printed line of a bill. The same lines feed the thermal printer,
 /// the PDF and the on-screen preview, so all three always match.
+/// A line with [qr] set prints a QR code instead of text.
 class RLine {
   final String text;
   final bool center;
   final bool bold;
   final bool big;
-  const RLine(this.text, {this.center = false, this.bold = false, this.big = false});
+  final String? qr;
+  const RLine(this.text, {this.center = false, this.bold = false, this.big = false})
+      : qr = null;
+  const RLine.qrCode(String data)
+      : text = '',
+        center = true,
+        bold = false,
+        big = false,
+        qr = data;
 }
 
 int receiptCols(int paper) => paper >= 80 ? 48 : 32;
@@ -19,10 +28,10 @@ String _lr(String l, String r, int cols) {
   final space = cols - l.length - r.length;
   if (space >= 1) return l + ' ' * space + r;
   final keep = cols - r.length - 1;
-  return '${l.substring(0, keep < 0 ? 0 : keep)} $r';
+  return '${l.substring(0, keep < 0 ? 0 : (keep > l.length ? l.length : keep))} $r';
 }
 
-List<String> _wrap(String text, int width) {
+List<String> wrapText(String text, int width) {
   final out = <String>[];
   var line = '';
   for (var word in text.split(RegExp(r'\s+'))) {
@@ -54,33 +63,66 @@ String _pad(String s, int w, {bool right = false}) {
   return right ? s.padLeft(w) : s.padRight(w);
 }
 
+String voucherNo(Sale v, Settings st) => v.kind == VKind.sale
+    ? '${st.billPrefix}${v.dev}${v.no}'
+    : '${v.kind.short}-${v.dev}${v.no}';
+
+/// UPI payment link for the QR code on bills.
+String upiLink(Settings st, int amountPaise, String billNo) {
+  final q = <String, String>{
+    'pa': st.upiId.trim(),
+    'pn': st.bizName,
+    'am': (amountPaise / 100).toStringAsFixed(2),
+    'cu': 'INR',
+    'tn': 'Bill $billNo',
+  };
+  return 'upi://pay?${q.entries.map((e) => '${e.key}=${Uri.encodeComponent(e.value)}').join('&')}';
+}
+
+List<RLine> _header(Settings st, int cols) {
+  final out = <RLine>[];
+  for (final l in wrapText(st.bizName.toUpperCase(), cols ~/ 2)) {
+    out.add(RLine(l, center: true, bold: true, big: true));
+  }
+  if (st.address.trim().isNotEmpty) {
+    for (final l in wrapText(st.address, cols)) {
+      out.add(RLine(l, center: true));
+    }
+  }
+  if (st.phone.trim().isNotEmpty) out.add(RLine('Ph: ${st.phone}', center: true));
+  if (st.gstin.trim().isNotEmpty) out.add(RLine('GSTIN: ${st.gstin}', center: true));
+  return out;
+}
+
 List<RLine> receiptLines(Sale sale, Settings st) {
   final cols = receiptCols(st.paper);
   final t = sale.totals;
   final out = <RLine>[];
   final dash = RLine('-' * cols);
 
-  for (final l in _wrap(st.bizName.toUpperCase(), cols ~/ 2)) {
-    out.add(RLine(l, center: true, bold: true, big: true));
+  if (sale.kind == VKind.purchase) {
+    out.add(RLine(st.bizName.toUpperCase(), center: true, bold: true));
+  } else {
+    out.addAll(_header(st, cols));
   }
-  if (st.address.trim().isNotEmpty) {
-    for (final l in _wrap(st.address, cols)) {
-      out.add(RLine(l, center: true));
-    }
-  }
-  if (st.phone.trim().isNotEmpty) out.add(RLine('Ph: ${st.phone}', center: true));
-  if (st.gstin.trim().isNotEmpty) out.add(RLine('GSTIN: ${st.gstin}', center: true));
+  out.add(RLine(
+      sale.kind == VKind.sale && st.gstin.trim().isEmpty ? 'BILL' : sale.kind.title,
+      center: true,
+      bold: true));
   if (sale.cancelled) out.add(const RLine('*** CANCELLED ***', center: true, bold: true));
   out.add(dash);
 
   final d = sale.dateTime;
-  out.add(RLine(_lr('Bill: ${st.billPrefix}${sale.no}', fmtDate(d), cols)));
-  final typeText = sale.orderType == OrderType.dineIn && sale.table.trim().isNotEmpty
-      ? 'Dine-in  Table ${sale.table}'
-      : sale.orderType.label;
-  out.add(RLine(_lr(typeText, fmtTime(d), cols)));
-  if (sale.partyName.isNotEmpty) {
-    out.add(RLine(_pad('Customer: ${sale.partyName}', cols)));
+  out.add(RLine(_lr('${sale.kind.short}: ${voucherNo(sale, st)}', fmtDate(d), cols)));
+  if (sale.kind == VKind.purchase) {
+    out.add(RLine(_lr(sale.refNo.isEmpty ? '' : 'Ref: ${sale.refNo}', fmtTime(d), cols)));
+    if (sale.partyName.isNotEmpty) out.add(RLine(_pad('Supplier: ${sale.partyName}', cols)));
+  } else {
+    final typeText = sale.orderType == OrderType.dineIn && sale.table.trim().isNotEmpty
+        ? 'Dine-in  Table ${sale.table}'
+        : sale.orderType.label;
+    out.add(RLine(_lr(typeText, fmtTime(d), cols)));
+    if (sale.partyName.isNotEmpty) out.add(RLine(_pad('Customer: ${sale.partyName}', cols)));
   }
   out.add(dash);
 
@@ -91,7 +133,7 @@ List<RLine> receiptLines(Sale sale, Settings st) {
         bold: true));
     out.add(dash);
     for (final l in sale.lines) {
-      final names = _wrap(l.name, nameW);
+      final names = wrapText(l.name, nameW);
       out.add(RLine(
           '${_pad(names.first, nameW)} ${_pad('${l.qty}', 4, right: true)} ${_pad(_m(l.price), 9, right: true)} ${_pad(_m(l.amount), 9, right: true)}'));
       for (final extra in names.skip(1)) {
@@ -102,7 +144,7 @@ List<RLine> receiptLines(Sale sale, Settings st) {
     out.add(RLine(_lr('Item', 'Amount', cols), bold: true));
     out.add(dash);
     for (final l in sale.lines) {
-      for (final n in _wrap(l.name, cols)) {
+      for (final n in wrapText(l.name, cols)) {
         out.add(RLine(n));
       }
       out.add(RLine(_lr('  ${l.qty} x ${_m(l.price)}', _m(l.amount), cols)));
@@ -124,19 +166,59 @@ List<RLine> receiptLines(Sale sale, Settings st) {
   out.add(RLine('=' * cols));
   out.add(RLine(_lr('GRAND TOTAL', 'Rs ${_m(t.total)}', cols), bold: true));
   out.add(RLine('=' * cols));
-  out.add(RLine(_lr('Paid by', sale.mode.label, cols)));
+  if (sale.kind == VKind.sale || sale.kind == VKind.purchase) {
+    out.add(RLine(_lr(sale.kind == VKind.purchase ? 'Paid by' : 'Payment', sale.mode.label, cols)));
+  }
   if (sale.gstInclusive && t.tax > 0) {
     out.add(const RLine('(Prices include GST)', center: true));
   }
   if (sale.note.trim().isNotEmpty) {
-    for (final l in _wrap('Note: ${sale.note}', cols)) {
+    for (final l in wrapText('Note: ${sale.note}', cols)) {
       out.add(RLine(l));
     }
   }
-  if (st.footer.trim().isNotEmpty) {
+  final showQr = st.upiQrOnBill &&
+      st.upiId.trim().isNotEmpty &&
+      !sale.cancelled &&
+      (sale.kind == VKind.sale || sale.kind == VKind.estimate || sale.kind == VKind.order) &&
+      t.total > 0;
+  if (showQr) {
     out.add(const RLine(''));
-    for (final l in _wrap(st.footer, cols)) {
+    out.add(const RLine('Scan to pay with any UPI app', center: true));
+    out.add(RLine.qrCode(upiLink(st, t.total, voucherNo(sale, st))));
+    out.add(RLine(st.upiId.trim(), center: true));
+  }
+  if (sale.kind != VKind.purchase && st.footer.trim().isNotEmpty) {
+    out.add(const RLine(''));
+    for (final l in wrapText(st.footer, cols)) {
       out.add(RLine(l, center: true));
+    }
+  }
+  return out;
+}
+
+/// Kitchen ticket: big item names and quantities, no prices.
+List<RLine> kotLines(Kot kot, Settings st) {
+  final cols = receiptCols(st.paper);
+  final out = <RLine>[
+    RLine('KOT #${kot.no}', center: true, bold: true, big: true),
+    RLine(kot.label, center: true, bold: true, big: true),
+    RLine(fmtDateTime(kot.dateTime), center: true),
+    RLine('-' * cols),
+  ];
+  for (final l in kot.lines) {
+    final names = wrapText(l.name, cols ~/ 2 - 5);
+    out.add(RLine('${'${l.qty}'.padLeft(2)} x ${names.first}', bold: true, big: true));
+    for (final extra in names.skip(1)) {
+      out.add(RLine('     $extra', bold: true, big: true));
+    }
+  }
+  out.add(RLine('-' * cols));
+  final count = kot.lines.fold<int>(0, (s, l) => s + l.qty);
+  out.add(RLine('Total items: $count', bold: true));
+  if (kot.note.trim().isNotEmpty) {
+    for (final l in wrapText('Note: ${kot.note}', cols)) {
+      out.add(RLine(l, bold: true));
     }
   }
   return out;
@@ -145,6 +227,8 @@ List<RLine> receiptLines(Sale sale, Settings st) {
 String _halfRate(int gst) =>
     gst.isEven ? '${gst ~/ 2}' : (gst / 2).toStringAsFixed(1);
 
-/// Plain-text bill for WhatsApp / SMS sharing.
-String receiptText(Sale sale, Settings st) =>
-    receiptLines(sale, st).map((l) => l.text).join('\n');
+/// Plain-text bill for WhatsApp sharing.
+String receiptText(Sale sale, Settings st) => receiptLines(sale, st)
+    .where((l) => l.qr == null)
+    .map((l) => l.text)
+    .join('\n');

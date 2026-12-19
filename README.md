@@ -1,20 +1,19 @@
-# Kalino POS — Step 1
+# Kalino POS
 
 Restaurant billing app for Android phones, Android tablets and the web.
 iPhones and iPads use the web app with Safari's "Add to Home Screen".
 
-## What step 1 includes
+## Features
 
-- **Item List**: menu items with price, category, GST rate and veg or non-veg mark
-- **Party List**: customers and suppliers, with what each one owes
-- **New Bill**: tap items to add them, then set dine-in, takeaway or delivery, table number, customer, discount and payment mode (Cash, UPI, Card or Credit). GST is split into CGST and SGST and the total is rounded to the rupee.
-- **Sale List**: filter by Today, 7 days, This month or All. Search by bill number or customer. View, print, share as PDF or cancel a bill.
-- **Printing**: Android prints straight to a Bluetooth thermal printer (2 inch or 3 inch). Web and PC open the normal print window. Any device can share the bill as a PDF.
-- **Dashboard**: today's sales, this month's sales, cash, UPI and card, credit, and money to receive
-- **Settings**: business name, address, GSTIN, bill footer, bill number prefix, whether prices include GST, paper size and printer
-- **Offline**: works with no internet. Data is saved on the device.
-
-Coming next: KOT and purchases (step 2), expenses and money in/out (step 3), reports (step 4), and cloud sync with login and several phones (step 5).
+- **Billing:** quick bills, dine-in/takeaway/delivery, discount, Cash/UPI/Card/Credit, GST (CGST + SGST), UPI QR on the bill
+- **Tables & KOT:** running table orders, KOT for newly added items only, kitchen notes, KOT list and reprint
+- **Sale, Purchase, Estimate and Order lists:** edit, cancel, convert estimate/order to a bill, WhatsApp and PDF sharing
+- **Stock:** opening stock + purchases - sales, low-stock alerts
+- **Expenses, Money In and Money Out:** party balances and statements, WhatsApp payment reminders
+- **Reports:** sales, payment modes, profit and loss, GST summary, top items, day-wise sales, expenses; export to PDF or Excel (CSV)
+- **Backup and restore**, Bluetooth thermal printing (58 / 80 mm) or PDF printing
+- **Cloud sync** (Firebase, free plan): works offline, syncs live across phones, tablets and the web
+- **Staff logins:** Owner, Manager and Staff roles with invite codes; the database rules in `firestore.rules` enforce them
 
 ## Free build setup (one time)
 

@@ -1,9 +1,15 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
+import '../cloud/cloud_sync.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../print/bt_printer.dart';
 import '../print/print_service.dart';
+import '../util/file_save.dart';
+import 'cloud_page.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
@@ -15,40 +21,47 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late Settings _s;
-  late final TextEditingController _name, _address, _phone, _gstin, _footer, _prefix;
+  late final TextEditingController _name, _address, _phone, _gstin, _footer, _prefix, _upi,
+      _tables;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    final cur = StoreScope.read(context).settings;
-    _s = Settings.fromMap(cur.toMap()); // editable copy
+    _s = StoreScope.read(context).settings.copy(); // editable copy
     _name = TextEditingController(text: _s.bizName);
     _address = TextEditingController(text: _s.address);
     _phone = TextEditingController(text: _s.phone);
     _gstin = TextEditingController(text: _s.gstin);
     _footer = TextEditingController(text: _s.footer);
     _prefix = TextEditingController(text: _s.billPrefix);
+    _upi = TextEditingController(text: _s.upiId);
+    _tables = TextEditingController(text: '${_s.tables}');
   }
 
   @override
   void dispose() {
-    for (final c in [_name, _address, _phone, _gstin, _footer, _prefix]) {
+    for (final c in [_name, _address, _phone, _gstin, _footer, _prefix, _upi, _tables]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  Settings _collect() => _s
-    ..bizName = _name.text.trim().isEmpty ? 'My Restaurant' : _name.text.trim()
-    ..address = _address.text.trim()
-    ..phone = _phone.text.trim()
-    ..gstin = _gstin.text.trim().toUpperCase()
-    ..footer = _footer.text.trim()
-    ..billPrefix = _prefix.text.trim();
+  Settings _collect() {
+    final t = int.tryParse(_tables.text.trim()) ?? _s.tables;
+    return _s
+      ..bizName = _name.text.trim().isEmpty ? 'My Restaurant' : _name.text.trim()
+      ..address = _address.text.trim()
+      ..phone = _phone.text.trim()
+      ..gstin = _gstin.text.trim().toUpperCase()
+      ..footer = _footer.text.trim()
+      ..billPrefix = _prefix.text.trim()
+      ..upiId = _upi.text.trim()
+      ..tables = t < 0 ? 0 : (t > 100 ? 100 : t);
+  }
 
   Future<void> _save() async {
-    await StoreScope.read(context).saveSettings(Settings.fromMap(_collect().toMap()));
+    await StoreScope.read(context).saveSettings(_collect().copy());
     if (mounted) toast(context, 'Settings saved');
   }
 
@@ -92,29 +105,117 @@ class _SettingsPageState extends State<SettingsPage> {
     await _save();
   }
 
+  Future<void> _backup() async {
+    final store = StoreScope.read(context);
+    try {
+      final bytes = Uint8List.fromList(utf8.encode(store.exportJson()));
+      await saveFile(bytes, store.backupFileName, 'application/json');
+    } catch (e) {
+      if (mounted) toast(context, 'Backup failed: $e');
+    }
+  }
+
+  Future<void> _restore() async {
+    final store = StoreScope.read(context);
+    if (!await confirm(
+        context,
+        'Restore backup?',
+        'ALL current data on this device (bills, items, parties, payments) will be '
+            'replaced by the backup file. Take a backup first if unsure.',
+        yes: 'Choose file')) {
+      return;
+    }
+    try {
+      final bytes = await pickFileBytes();
+      if (bytes == null) return;
+      await store.importJson(utf8.decode(bytes));
+      if (!mounted) return;
+      setState(() => _s = store.settings.copy());
+      toast(context, 'Backup restored');
+    } catch (e) {
+      if (mounted) toast(context, 'Could not restore: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final owner = store.isOwner;
     return AppPage(
       title: 'Settings',
-      actions: [TextButton(onPressed: _save, child: const Text('SAVE', style: TextStyle(color: Colors.white)))],
+      actions: [
+        TextButton(
+            onPressed: _save,
+            child: const Text('SAVE', style: TextStyle(color: Colors.white))),
+      ],
       body: MaxWidth(
         width: 640,
         child: ListView(padding: const EdgeInsets.all(16), children: [
+          if (cloudSync?.available ?? false)
+            ListenableBuilder(
+              listenable: cloudSync!,
+              builder: (context, _) => Card(
+                child: ListTile(
+                  leading: Icon(
+                      cloudSync!.user == null ? Icons.cloud_off : Icons.cloud_done,
+                      color: cloudSync!.user == null ? Colors.orange : Colors.green),
+                  title: Text(cloudSync!.user == null
+                      ? 'Cloud sync is OFF — tap to sign in'
+                      : 'Cloud sync: ${cloudSync!.user!.email ?? ''}'),
+                  subtitle: Text(cloudSync!.status),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context)
+                      .push(MaterialPageRoute(builder: (_) => const CloudPage())),
+                ),
+              ),
+            ),
+          if (!owner)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text('Business settings can be changed by the owner only.',
+                  style: TextStyle(color: Colors.grey)),
+            ),
+          if (owner) ...[
           const _Head('Business details (printed on bill)'),
           TextField(controller: _name, decoration: const InputDecoration(labelText: 'Business name')),
           const SizedBox(height: 12),
-          TextField(controller: _address, maxLines: 2, decoration: const InputDecoration(labelText: 'Address')),
+          TextField(
+              controller: _address,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Address')),
           const SizedBox(height: 12),
-          TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone')),
+          TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone')),
           const SizedBox(height: 12),
           TextField(
               controller: _gstin,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'GSTIN (leave empty if not registered)')),
+              decoration:
+                  const InputDecoration(labelText: 'GSTIN (leave empty if not registered)')),
           const SizedBox(height: 12),
-          TextField(controller: _footer, decoration: const InputDecoration(labelText: 'Bill footer message')),
+          TextField(
+              controller: _footer,
+              decoration: const InputDecoration(labelText: 'Bill footer message')),
           const SizedBox(height: 12),
-          TextField(controller: _prefix, decoration: const InputDecoration(labelText: 'Bill number prefix (optional, e.g. KB-)')),
+          TextField(
+              controller: _prefix,
+              decoration:
+                  const InputDecoration(labelText: 'Bill number prefix (optional, e.g. KB-)')),
+          const _Head('UPI payments'),
+          TextField(
+            controller: _upi,
+            decoration: const InputDecoration(
+                labelText: 'Your UPI ID (e.g. kalino@okaxis)',
+                helperText: 'Customers scan the QR on the bill and pay this UPI ID'),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Print UPI QR code on bills'),
+            value: _s.upiQrOnBill,
+            onChanged: (v) => setState(() => _s.upiQrOnBill = v),
+          ),
           const _Head('Billing'),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -123,6 +224,19 @@ class _SettingsPageState extends State<SettingsPage> {
             value: _s.gstInclusive,
             onChanged: (v) => setState(() => _s.gstInclusive = v),
           ),
+          TextField(
+            controller: _tables,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Number of tables'),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Print KOT with quick bills'),
+            subtitle: const Text('Also sends a kitchen ticket when you save & print a New Bill'),
+            value: _s.kotWithQuickBill,
+            onChanged: (v) => setState(() => _s.kotWithQuickBill = v),
+          ),
+          ],
           const _Head('Printer'),
           const Text('Paper size'),
           const SizedBox(height: 6),
@@ -144,7 +258,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? 'Pair the printer in phone Bluetooth settings, then choose it here'
                   : _s.printerMac),
               trailing: _busy
-                  ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                  ? const SizedBox(
+                      width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                   : TextButton(onPressed: _pickPrinter, child: const Text('Choose')),
             ),
             if (_s.printerMac.isNotEmpty)
@@ -165,13 +280,36 @@ class _SettingsPageState extends State<SettingsPage> {
               'Bluetooth thermal printing works in the Android app.',
               style: TextStyle(color: Colors.grey),
             ),
+          if (store.canManage) ...[
+          const _Head('Backup'),
+          const Text(
+            'Data is saved on this device. Take a backup regularly and keep it in '
+            'Google Drive or WhatsApp. You can restore it on any phone or PC.',
+            style: TextStyle(color: Colors.grey),
+          ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.tonalIcon(
+              onPressed: _backup,
+              icon: const Icon(Icons.backup_outlined),
+              label: const Text('Take backup'),
+            ),
+            if (owner)
+              OutlinedButton.icon(
+                onPressed: _restore,
+                icon: const Icon(Icons.restore),
+                label: const Text('Restore backup'),
+              ),
+          ]),
+          ],
           const SizedBox(height: 24),
           FilledButton(
             onPressed: _save,
-            child: const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('Save settings')),
+            child: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12), child: Text('Save settings')),
           ),
           const SizedBox(height: 24),
-          const Text('Kalino POS • Step 1 • Data is saved on this device only.',
+          const Text('Kalino POS',
               textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 12)),
         ]),
       ),
@@ -187,7 +325,6 @@ class _Head extends StatelessWidget {
         padding: const EdgeInsets.only(top: 20, bottom: 10),
         child: Text(text,
             style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: Theme.of(context).colorScheme.primary)),
+                fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.primary)),
       );
 }

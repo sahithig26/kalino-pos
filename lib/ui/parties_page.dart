@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../util/format.dart';
+import 'party_detail.dart';
 import 'party_form.dart';
 import 'shell.dart';
 import 'widgets.dart';
@@ -34,10 +35,10 @@ class _PartiesPageState extends State<PartiesPage> {
     }
 
     return AppPage(
-      title: 'Party List',
+      title: '11. Party List',
       fab: FloatingActionButton.extended(
         onPressed: () => Navigator.of(context)
-            .push(MaterialPageRoute(builder: (_) => const PartyFormPage())),
+            .push(MaterialPageRoute(builder: (_) => PartyFormPage(initialType: _type))),
         icon: const Icon(Icons.person_add_alt),
         label: const Text('Add Party'),
       ),
@@ -103,7 +104,7 @@ class _PartiesPageState extends State<PartiesPage> {
                                 ],
                               ),
                         onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => PartyFormPage(party: p))),
+                            builder: (_) => PartyDetailPage(p.id))),
                       );
                     },
                   ),

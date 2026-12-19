@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(biz) { return signedIn() && request.auth.uid == biz; }
+    function memberPath(biz) {
+      return /databases/$(database)/documents/businesses/$(biz)/members/$(request.auth.uid);
+    }
+    function isMember(biz) {
+      return signedIn() && exists(memberPath(biz)) && get(memberPath(biz)).data.active == true;
+    }
+    function isManager(biz) {
+      return isMember(biz) && get(memberPath(biz)).data.role == 'manager';
+    }
+    function invite(code) {
+      return get(/databases/$(database)/documents/invites/$(code)).data;
+    }
+
+    // Which business a login belongs to.
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Staff invite codes, created by an owner.
+    match /invites/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.bizId == request.auth.uid;
+      allow delete: if signedIn() && resource.data.bizId == request.auth.uid;
+    }
+
+    // Staff list. A person can add only themselves, only with a valid code,
+    // only with the role on that code. Only the owner can change or remove.
+    match /businesses/{biz}/members/{uid} {
+      allow read: if isOwner(biz) || isManager(biz) || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.code))
+        && invite(request.resource.data.code).bizId == biz
+        && request.resource.data.role == invite(request.resource.data.code).role
+        && request.resource.data.active == true;
+      allow update, delete: if isOwner(biz);
+    }
+
+    // Shared business settings: owner and managers can change them.
+    match /businesses/{biz}/meta/{doc} {
+      allow read: if isOwner(biz) || isMember(biz);
+      allow write: if isOwner(biz) || isManager(biz);
+    }
+
+    // Business data. Staff can add and update (bills, KOTs, payments),
+    // but only owner/manager can delete. Closing a table deletes its order.
+    match /businesses/{biz}/{col}/{id} {
+      allow read, create, update: if col != 'members' && col != 'meta'
+        && (isOwner(biz) || isMember(biz));
+      allow delete: if col != 'members' && col != 'meta'
+        && (isOwner(biz) || isManager(biz) || (col == 'tables' && isMember(biz)));
+    }
+  }
+}

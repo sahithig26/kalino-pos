@@ -44,16 +44,28 @@ class _ItemsPageState extends State<ItemsPage> {
             style: TextStyle(
                 color: i.active ? null : Colors.grey,
                 decoration: i.active ? null : TextDecoration.lineThrough)),
-        subtitle: Text('GST ${i.gst}%${i.active ? '' : '  •  hidden'}'),
+        subtitle: Text([
+          'GST ${i.gst}%',
+          if (i.trackStock) 'Stock ${store.stockOf(i.id)}',
+          if (!i.active) 'hidden',
+        ].join('  •  '),
+            style: TextStyle(
+                color: i.trackStock && store.stockOf(i.id) <= i.lowStock
+                    ? Colors.red.shade700
+                    : null)),
         trailing: Text(money(i.price), style: const TextStyle(fontSize: 15)),
-        onTap: () => Navigator.of(context)
-            .push(MaterialPageRoute(builder: (_) => ItemFormPage(item: i))),
+        onTap: !store.canManage
+            ? null
+            : () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => ItemFormPage(item: i))),
       ));
     }
 
     return AppPage(
-      title: 'Item List (${store.items.length})',
-      fab: FloatingActionButton.extended(
+      title: '10. Item List (${store.items.length})',
+      fab: !store.canManage
+          ? null
+          : FloatingActionButton.extended(
         onPressed: () => Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => const ItemFormPage())),
         icon: const Icon(Icons.add),
@@ -95,6 +107,12 @@ class _ItemFormPageState extends State<ItemFormPage> {
   late final _cat = TextEditingController(text: widget.item?.category ?? '');
   late final _price = TextEditingController(
       text: widget.item == null ? '' : paiseToInput(widget.item!.price));
+  late final _cost = TextEditingController(
+      text: (widget.item?.cost ?? 0) == 0 ? '' : paiseToInput(widget.item!.cost));
+  late final _opening =
+      TextEditingController(text: '${widget.item?.openingStock ?? 0}');
+  late final _low = TextEditingController(text: '${widget.item?.lowStock ?? 0}');
+  late bool _track = widget.item?.trackStock ?? false;
   late int _gst = widget.item?.gst ?? 5;
   late bool _veg = widget.item?.veg ?? true;
   late bool _active = widget.item?.active ?? true;
@@ -104,6 +122,9 @@ class _ItemFormPageState extends State<ItemFormPage> {
     _name.dispose();
     _cat.dispose();
     _price.dispose();
+    _cost.dispose();
+    _opening.dispose();
+    _low.dispose();
     super.dispose();
   }
 
@@ -115,9 +136,13 @@ class _ItemFormPageState extends State<ItemFormPage> {
       name: _name.text.trim(),
       category: _cat.text.trim().isEmpty ? 'General' : _cat.text.trim(),
       price: parsePaise(_price.text) ?? 0,
+      cost: parsePaise(_cost.text) ?? 0,
       gst: _gst,
       veg: _veg,
       active: _active,
+      trackStock: _track,
+      openingStock: int.tryParse(_opening.text.trim()) ?? 0,
+      lowStock: int.tryParse(_low.text.trim()) ?? 0,
     );
     await store.saveItem(item);
     if (mounted) Navigator.of(context).pop();
@@ -200,6 +225,42 @@ class _ItemFormPageState extends State<ItemFormPage> {
               value: _veg,
               onChanged: (v) => setState(() => _veg = v),
             ),
+            const SizedBox(height: 4),
+            TextFormField(
+              controller: _cost,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                  labelText: 'Purchase price (₹, optional)',
+                  helperText: 'Used in purchase bills and profit report'),
+              validator: (v) => parsePaise(v ?? '') == null ? 'Enter a number' : null,
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Track stock'),
+              subtitle: Text(widget.item == null || !_track
+                  ? 'For bottles, packed items, raw material'
+                  : 'Current stock: ${store.stockOf(widget.item!.id)}'),
+              value: _track,
+              onChanged: (v) => setState(() => _track = v),
+            ),
+            if (_track)
+              Row(children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _opening,
+                    keyboardType: const TextInputType.numberWithOptions(signed: true),
+                    decoration: const InputDecoration(labelText: 'Opening stock'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextFormField(
+                    controller: _low,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Low stock alert at'),
+                  ),
+                ),
+              ]),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Show in billing'),

@@ -46,4 +46,42 @@ void main() {
       }
     }
   });
+
+  test('KOT lines fit paper width', () {
+    final kot = Kot(
+      id: 'k',
+      no: 3,
+      date: DateTime(2026, 12, 19, 13, 5).millisecondsSinceEpoch,
+      label: 'Table 12',
+      lines: [SaleLine(itemId: 'a', name: 'Chicken Dum Biryani Family Pack', qty: 2, price: 100, gst: 5)],
+      note: 'Less spicy please',
+    );
+    for (final paper in [58, 80]) {
+      final st = Settings(paper: paper);
+      final cols = receiptCols(paper);
+      for (final l in kotLines(kot, st)) {
+        final limit = l.big ? cols ~/ 2 : cols;
+        expect(l.text.length <= limit, true, reason: '"${l.text}" > $limit');
+      }
+    }
+  });
+
+  test('Party balance maths: purchases and payments', () {
+    final s = Sale(id: 'p', kind: VKind.purchase, no: 1, date: 0, lines: [
+      SaleLine(itemId: 'a', name: 'Rice', qty: 10, price: 5000, gst: 0)
+    ], gstInclusive: true, mode: PayMode.credit);
+    expect(s.due, 50000);
+    expect(s.counts, true);
+    final est = Sale(id: 'e', kind: VKind.estimate, no: 1, date: 0, lines: s.lines, gstInclusive: true, mode: PayMode.credit);
+    expect(est.due, 0);
+  });
+
+  test('UPI QR line on bill when UPI ID set', () {
+    final sale = Sale(id: 'x', no: 9, date: 0, lines: [
+      SaleLine(itemId: 'a', name: 'Biryani', qty: 1, price: 25000, gst: 5)
+    ], gstInclusive: true);
+    final st = Settings(upiId: 'kalino@okaxis');
+    final lines = receiptLines(sale, st);
+    expect(lines.any((l) => l.qr != null && l.qr!.contains('pa=kalino%40okaxis')), true);
+  });
 }

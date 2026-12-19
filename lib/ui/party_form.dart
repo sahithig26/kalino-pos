@@ -8,7 +8,8 @@ import 'widgets.dart';
 /// Add or edit a customer / supplier. Returns the saved [Party].
 class PartyFormPage extends StatefulWidget {
   final Party? party;
-  const PartyFormPage({super.key, this.party});
+  final PartyType initialType;
+  const PartyFormPage({super.key, this.party, this.initialType = PartyType.customer});
   @override
   State<PartyFormPage> createState() => _PartyFormPageState();
 }
@@ -23,7 +24,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
       text: widget.party == null || widget.party!.opening == 0
           ? ''
           : paiseToInput(widget.party!.opening.abs()));
-  late PartyType _type = widget.party?.type ?? PartyType.customer;
+  late PartyType _type = widget.party?.type ?? widget.initialType;
   late bool _toReceive = (widget.party?.opening ?? 0) >= 0;
 
   @override
@@ -58,7 +59,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
       appBar: AppBar(
         title: Text(editing ? 'Edit Party' : 'Add Party'),
         actions: [
-          if (editing)
+          if (editing && StoreScope.of(context).canManage)
             IconButton(
               icon: const Icon(Icons.delete_outline),
               onPressed: () async {

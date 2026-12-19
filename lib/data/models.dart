@@ -8,23 +8,37 @@ String newId() {
 
 int _counter = 0;
 
+int _i(Object? v, [int d = 0]) => (v as num?)?.toInt() ?? d;
+String _s(Object? v, [String d = '']) => (v as String?) ?? d;
+bool _b(Object? v, [bool d = false]) => (v as bool?) ?? d;
+
+// ---------------------------------------------------------------- Item
+
 class Item {
   final String id;
   String name;
   String category;
-  int price; // paise
+  int price; // sale price, paise
+  int cost; // purchase price, paise (0 = not set)
   int gst; // percent: 0, 5, 12, 18, 28
   bool veg;
   bool active;
+  bool trackStock;
+  int openingStock;
+  int lowStock; // alert when stock <= this (0 = no alert)
 
   Item({
     required this.id,
     required this.name,
     this.category = 'General',
     required this.price,
+    this.cost = 0,
     this.gst = 5,
     this.veg = true,
     this.active = true,
+    this.trackStock = false,
+    this.openingStock = 0,
+    this.lowStock = 0,
   });
 
   Map<String, Object?> toMap() => {
@@ -32,21 +46,31 @@ class Item {
         'name': name,
         'category': category,
         'price': price,
+        'cost': cost,
         'gst': gst,
         'veg': veg,
         'active': active,
+        'trackStock': trackStock,
+        'openingStock': openingStock,
+        'lowStock': lowStock,
       };
 
   factory Item.fromMap(Map<String, Object?> m) => Item(
         id: m['id'] as String,
-        name: (m['name'] as String?) ?? '',
-        category: (m['category'] as String?) ?? 'General',
-        price: (m['price'] as num?)?.toInt() ?? 0,
-        gst: (m['gst'] as num?)?.toInt() ?? 0,
-        veg: (m['veg'] as bool?) ?? true,
-        active: (m['active'] as bool?) ?? true,
+        name: _s(m['name']),
+        category: _s(m['category'], 'General'),
+        price: _i(m['price']),
+        cost: _i(m['cost']),
+        gst: _i(m['gst']),
+        veg: _b(m['veg'], true),
+        active: _b(m['active'], true),
+        trackStock: _b(m['trackStock']),
+        openingStock: _i(m['openingStock']),
+        lowStock: _i(m['lowStock']),
       );
 }
+
+// ---------------------------------------------------------------- Party
 
 enum PartyType { customer, supplier }
 
@@ -81,22 +105,22 @@ class Party {
 
   factory Party.fromMap(Map<String, Object?> m) => Party(
         id: m['id'] as String,
-        name: (m['name'] as String?) ?? '',
-        phone: (m['phone'] as String?) ?? '',
-        type: (m['type'] as String?) == 'supplier'
-            ? PartyType.supplier
-            : PartyType.customer,
-        opening: (m['opening'] as num?)?.toInt() ?? 0,
-        gstin: (m['gstin'] as String?) ?? '',
-        address: (m['address'] as String?) ?? '',
+        name: _s(m['name']),
+        phone: _s(m['phone']),
+        type: m['type'] == 'supplier' ? PartyType.supplier : PartyType.customer,
+        opening: _i(m['opening']),
+        gstin: _s(m['gstin']),
+        address: _s(m['address']),
       );
 }
+
+// ---------------------------------------------------------------- Lines
 
 class SaleLine {
   final String itemId;
   final String name;
   int qty;
-  final int price; // paise per unit
+  int price; // paise per unit
   final int gst;
 
   SaleLine({
@@ -109,17 +133,26 @@ class SaleLine {
 
   int get amount => qty * price;
 
+  SaleLine copy() =>
+      SaleLine(itemId: itemId, name: name, qty: qty, price: price, gst: gst);
+
   Map<String, Object?> toMap() =>
       {'itemId': itemId, 'name': name, 'qty': qty, 'price': price, 'gst': gst};
 
   factory SaleLine.fromMap(Map<String, Object?> m) => SaleLine(
-        itemId: (m['itemId'] as String?) ?? '',
-        name: (m['name'] as String?) ?? '',
-        qty: (m['qty'] as num?)?.toInt() ?? 1,
-        price: (m['price'] as num?)?.toInt() ?? 0,
-        gst: (m['gst'] as num?)?.toInt() ?? 0,
+        itemId: _s(m['itemId']),
+        name: _s(m['name']),
+        qty: _i(m['qty'], 1),
+        price: _i(m['price']),
+        gst: _i(m['gst']),
       );
 }
+
+List<SaleLine> _lines(Object? v) => ((v as List?) ?? const [])
+    .map((e) => SaleLine.fromMap(Map<String, Object?>.from(e as Map)))
+    .toList();
+
+// ---------------------------------------------------------------- Enums
 
 enum PayMode { cash, upi, card, credit }
 
@@ -132,6 +165,9 @@ extension PayModeLabel on PayMode {
       };
 }
 
+PayMode _mode(Object? v) =>
+    PayMode.values.firstWhere((e) => e.name == v, orElse: () => PayMode.cash);
+
 enum OrderType { dineIn, takeaway, delivery }
 
 extension OrderTypeLabel on OrderType {
@@ -141,6 +177,36 @@ extension OrderTypeLabel on OrderType {
         OrderType.delivery => 'Delivery',
       };
 }
+
+OrderType _otype(Object? v) => OrderType.values
+    .firstWhere((e) => e.name == v, orElse: () => OrderType.dineIn);
+
+/// The four bill-like documents. All share the same structure.
+enum VKind { sale, purchase, estimate, order }
+
+extension VKindLabel on VKind {
+  String get label => switch (this) {
+        VKind.sale => 'Sale',
+        VKind.purchase => 'Purchase',
+        VKind.estimate => 'Estimate',
+        VKind.order => 'Order',
+      };
+  String get title => switch (this) {
+        VKind.sale => 'TAX INVOICE',
+        VKind.purchase => 'PURCHASE',
+        VKind.estimate => 'ESTIMATE',
+        VKind.order => 'ORDER',
+      };
+  String get short => switch (this) {
+        VKind.sale => 'Bill',
+        VKind.purchase => 'Pur',
+        VKind.estimate => 'Est',
+        VKind.order => 'Ord',
+      };
+  bool get isSupplierSide => this == VKind.purchase;
+}
+
+// ---------------------------------------------------------------- Totals
 
 class Totals {
   final int gross; // sum of qty x price
@@ -192,8 +258,30 @@ Totals computeTotals(List<SaleLine> lines, bool gstInclusive, int discount) {
   );
 }
 
+/// GST split per rate: rate -> [taxable, tax]
+Map<int, List<int>> gstByRate(List<SaleLine> lines, bool inclusive, int discount) {
+  final gross = lines.fold<int>(0, (s, l) => s + l.amount);
+  final d = discount < 0 ? 0 : (discount > gross ? gross : discount);
+  final f = gross == 0 ? 1.0 : (gross - d) / gross;
+  final out = <int, List<double>>{};
+  for (final l in lines) {
+    final amt = l.amount * f;
+    final double t = inclusive ? amt * 100 / (100 + l.gst) : amt;
+    final double x = inclusive ? amt - t : amt * l.gst / 100;
+    final e = out.putIfAbsent(l.gst, () => [0, 0]);
+    e[0] += t;
+    e[1] += x;
+  }
+  return out.map((k, v) => MapEntry(k, [v[0].round(), v[1].round()]));
+}
+
+// ---------------------------------------------------------------- Voucher
+
+/// A sale bill, purchase bill, estimate or order.
+/// (Called Sale for history; [kind] says which one it is.)
 class Sale {
   final String id;
+  final VKind kind;
   final int no;
   final int date; // millisecondsSinceEpoch
   final String? partyId;
@@ -205,12 +293,16 @@ class Sale {
   final OrderType orderType;
   final String table;
   final String note;
+  final String refNo; // supplier's bill no. (purchases)
+  final String dev; // device code, keeps bill numbers unique across devices
   bool cancelled;
+  String? convertedTo; // estimate/order -> sale id
 
   late final Totals totals = computeTotals(lines, gstInclusive, discount);
 
   Sale({
     required this.id,
+    this.kind = VKind.sale,
     required this.no,
     required this.date,
     this.partyId,
@@ -222,16 +314,24 @@ class Sale {
     this.orderType = OrderType.dineIn,
     this.table = '',
     this.note = '',
+    this.refNo = '',
+    this.dev = '',
     this.cancelled = false,
+    this.convertedTo,
   });
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
 
-  /// Amount still to be collected from the customer.
-  int get due => cancelled || mode != PayMode.credit ? 0 : totals.total;
+  /// Counts towards money/stock (estimates and orders don't).
+  bool get counts =>
+      !cancelled && (kind == VKind.sale || kind == VKind.purchase);
+
+  /// Unpaid amount (credit bills).
+  int get due => counts && mode == PayMode.credit ? totals.total : 0;
 
   Map<String, Object?> toMap() => {
         'id': id,
+        'kind': kind.name,
         'no': no,
         'date': date,
         'partyId': partyId,
@@ -243,29 +343,247 @@ class Sale {
         'orderType': orderType.name,
         'table': table,
         'note': note,
+        'refNo': refNo,
+        'dev': dev,
         'cancelled': cancelled,
+        'convertedTo': convertedTo,
       };
 
   factory Sale.fromMap(Map<String, Object?> m) => Sale(
         id: m['id'] as String,
-        no: (m['no'] as num?)?.toInt() ?? 0,
-        date: (m['date'] as num?)?.toInt() ?? 0,
+        kind: VKind.values
+            .firstWhere((e) => e.name == m['kind'], orElse: () => VKind.sale),
+        no: _i(m['no']),
+        date: _i(m['date']),
         partyId: m['partyId'] as String?,
-        partyName: (m['partyName'] as String?) ?? '',
-        lines: ((m['lines'] as List?) ?? const [])
-            .map((e) => SaleLine.fromMap(Map<String, Object?>.from(e as Map)))
-            .toList(),
-        gstInclusive: (m['gstInclusive'] as bool?) ?? true,
-        discount: (m['discount'] as num?)?.toInt() ?? 0,
-        mode: PayMode.values.firstWhere((e) => e.name == m['mode'],
-            orElse: () => PayMode.cash),
-        orderType: OrderType.values.firstWhere((e) => e.name == m['orderType'],
-            orElse: () => OrderType.dineIn),
-        table: (m['table'] as String?) ?? '',
-        note: (m['note'] as String?) ?? '',
-        cancelled: (m['cancelled'] as bool?) ?? false,
+        partyName: _s(m['partyName']),
+        lines: _lines(m['lines']),
+        gstInclusive: _b(m['gstInclusive'], true),
+        discount: _i(m['discount']),
+        mode: _mode(m['mode']),
+        orderType: _otype(m['orderType']),
+        table: _s(m['table']),
+        note: _s(m['note']),
+        refNo: _s(m['refNo']),
+        dev: _s(m['dev']),
+        cancelled: _b(m['cancelled']),
+        convertedTo: m['convertedTo'] as String?,
       );
 }
+
+// ---------------------------------------------------------------- Payments
+
+enum PayDir { moneyIn, moneyOut }
+
+extension PayDirLabel on PayDir {
+  String get label => this == PayDir.moneyIn ? 'Money In' : 'Money Out';
+}
+
+class Payment {
+  final String id;
+  final PayDir dir;
+  final int no;
+  final int date;
+  final String? partyId;
+  final String partyName;
+  final int amount;
+  final PayMode mode;
+  final String note;
+
+  Payment({
+    required this.id,
+    required this.dir,
+    required this.no,
+    required this.date,
+    this.partyId,
+    this.partyName = '',
+    required this.amount,
+    this.mode = PayMode.cash,
+    this.note = '',
+  });
+
+  DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'dir': dir.name,
+        'no': no,
+        'date': date,
+        'partyId': partyId,
+        'partyName': partyName,
+        'amount': amount,
+        'mode': mode.name,
+        'note': note,
+      };
+
+  factory Payment.fromMap(Map<String, Object?> m) => Payment(
+        id: m['id'] as String,
+        dir: m['dir'] == 'moneyOut' ? PayDir.moneyOut : PayDir.moneyIn,
+        no: _i(m['no']),
+        date: _i(m['date']),
+        partyId: m['partyId'] as String?,
+        partyName: _s(m['partyName']),
+        amount: _i(m['amount']),
+        mode: _mode(m['mode']),
+        note: _s(m['note']),
+      );
+}
+
+// ---------------------------------------------------------------- Expenses
+
+const expenseCategories = [
+  'Rent',
+  'Salary',
+  'Gas',
+  'Electricity',
+  'Groceries',
+  'Meat',
+  'Vegetables',
+  'Packing',
+  'Transport',
+  'Repairs',
+  'Other',
+];
+
+class Expense {
+  final String id;
+  final int no;
+  final int date;
+  final String category;
+  final int amount;
+  final PayMode mode;
+  final String note;
+
+  Expense({
+    required this.id,
+    required this.no,
+    required this.date,
+    required this.category,
+    required this.amount,
+    this.mode = PayMode.cash,
+    this.note = '',
+  });
+
+  DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'no': no,
+        'date': date,
+        'category': category,
+        'amount': amount,
+        'mode': mode.name,
+        'note': note,
+      };
+
+  factory Expense.fromMap(Map<String, Object?> m) => Expense(
+        id: m['id'] as String,
+        no: _i(m['no']),
+        date: _i(m['date']),
+        category: _s(m['category'], 'Other'),
+        amount: _i(m['amount']),
+        mode: _mode(m['mode']),
+        note: _s(m['note']),
+      );
+}
+
+// ---------------------------------------------------------------- Tables & KOT
+
+/// A running order on a table: items are added over time,
+/// sent to the kitchen in KOT rounds, then billed.
+class TableOrder {
+  final String id;
+  final String table;
+  final int startedAt;
+  List<SaleLine> lines;
+  Map<String, int> sent; // itemId -> qty already sent to kitchen
+  String? partyId;
+  String note;
+
+  TableOrder({
+    required this.id,
+    required this.table,
+    required this.startedAt,
+    List<SaleLine>? lines,
+    Map<String, int>? sent,
+    this.partyId,
+    this.note = '',
+  })  : lines = lines ?? [],
+        sent = sent ?? {};
+
+  int get gross => lines.fold(0, (s, l) => s + l.amount);
+
+  /// Items added since the last KOT.
+  List<SaleLine> get unsent {
+    final out = <SaleLine>[];
+    for (final l in lines) {
+      final d = l.qty - (sent[l.itemId] ?? 0);
+      if (d > 0) out.add(l.copy()..qty = d);
+    }
+    return out;
+  }
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'table': table,
+        'startedAt': startedAt,
+        'lines': lines.map((l) => l.toMap()).toList(),
+        'sent': sent,
+        'partyId': partyId,
+        'note': note,
+      };
+
+  factory TableOrder.fromMap(Map<String, Object?> m) => TableOrder(
+        id: m['id'] as String,
+        table: _s(m['table']),
+        startedAt: _i(m['startedAt']),
+        lines: _lines(m['lines']),
+        sent: ((m['sent'] as Map?) ?? const {})
+            .map((k, v) => MapEntry(k as String, _i(v))),
+        partyId: m['partyId'] as String?,
+        note: _s(m['note']),
+      );
+}
+
+class Kot {
+  final String id;
+  final int no;
+  final int date;
+  final String label; // "Table 4", "Takeaway", "Bill 12"
+  final List<SaleLine> lines;
+  final String note;
+
+  Kot({
+    required this.id,
+    required this.no,
+    required this.date,
+    required this.label,
+    required this.lines,
+    this.note = '',
+  });
+
+  DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'no': no,
+        'date': date,
+        'label': label,
+        'lines': lines.map((l) => l.toMap()).toList(),
+        'note': note,
+      };
+
+  factory Kot.fromMap(Map<String, Object?> m) => Kot(
+        id: m['id'] as String,
+        no: _i(m['no']),
+        date: _i(m['date']),
+        label: _s(m['label']),
+        lines: _lines(m['lines']),
+        note: _s(m['note']),
+      );
+}
+
+// ---------------------------------------------------------------- Settings
 
 class Settings {
   String bizName;
@@ -279,6 +597,10 @@ class Settings {
   String printerMac;
   String printerName;
   bool seeded;
+  String upiId;
+  bool upiQrOnBill;
+  int tables;
+  bool kotWithQuickBill;
 
   Settings({
     this.bizName = 'Kalino Biryani House',
@@ -292,6 +614,10 @@ class Settings {
     this.printerMac = '',
     this.printerName = '',
     this.seeded = false,
+    this.upiId = '',
+    this.upiQrOnBill = true,
+    this.tables = 10,
+    this.kotWithQuickBill = false,
   });
 
   Map<String, Object?> toMap() => {
@@ -306,19 +632,29 @@ class Settings {
         'printerMac': printerMac,
         'printerName': printerName,
         'seeded': seeded,
+        'upiId': upiId,
+        'upiQrOnBill': upiQrOnBill,
+        'tables': tables,
+        'kotWithQuickBill': kotWithQuickBill,
       };
 
   factory Settings.fromMap(Map<String, Object?> m) => Settings(
-        bizName: (m['bizName'] as String?) ?? 'Kalino Biryani House',
-        address: (m['address'] as String?) ?? '',
-        phone: (m['phone'] as String?) ?? '',
-        gstin: (m['gstin'] as String?) ?? '',
-        footer: (m['footer'] as String?) ?? '',
-        billPrefix: (m['billPrefix'] as String?) ?? '',
-        gstInclusive: (m['gstInclusive'] as bool?) ?? true,
-        paper: (m['paper'] as num?)?.toInt() ?? 58,
-        printerMac: (m['printerMac'] as String?) ?? '',
-        printerName: (m['printerName'] as String?) ?? '',
-        seeded: (m['seeded'] as bool?) ?? false,
+        bizName: _s(m['bizName'], 'Kalino Biryani House'),
+        address: _s(m['address']),
+        phone: _s(m['phone']),
+        gstin: _s(m['gstin']),
+        footer: _s(m['footer']),
+        billPrefix: _s(m['billPrefix']),
+        gstInclusive: _b(m['gstInclusive'], true),
+        paper: _i(m['paper'], 58),
+        printerMac: _s(m['printerMac']),
+        printerName: _s(m['printerName']),
+        seeded: _b(m['seeded']),
+        upiId: _s(m['upiId']),
+        upiQrOnBill: _b(m['upiQrOnBill'], true),
+        tables: _i(m['tables'], 10),
+        kotWithQuickBill: _b(m['kotWithQuickBill']),
       );
+
+  Settings copy() => Settings.fromMap(toMap());
 }
