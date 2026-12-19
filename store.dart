@@ -1,0 +1,817 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
+import 'package:sembast/sembast.dart';
+
+import '../util/format.dart';
+import 'db_open.dart';
+import 'models.dart';
+
+/// Implemented by the cloud sync module; the store tells it about every change.
+abstract class CloudHook {
+  void push(String col, String id, Map<String, Object?> data);
+  void remove(String col, String id);
+  void pushSettings(Map<String, Object?> data);
+}
+
+/// Settings that belong to one device and are never synced.
+const deviceOnlySettings = ['printerMac', 'printerName', 'seeded', 'paper'];
+
+/// Holds all app data in memory and saves every change to the local database.
+/// Cloud sync (next step) will plug in here.
+class AppStore extends ChangeNotifier {
+  late Database _db;
+  final _itemsStore = stringMapStoreFactory.store('items');
+  final _partiesStore = stringMapStoreFactory.store('parties');
+  final _salesStore = stringMapStoreFactory.store('sales'); // all vouchers
+  final _paymentsStore = stringMapStoreFactory.store('payments');
+  final _expensesStore = stringMapStoreFactory.store('expenses');
+  final _tablesStore = stringMapStoreFactory.store('tables');
+  final _kotsStore = stringMapStoreFactory.store('kots');
+  final _binStore = stringMapStoreFactory.store('bin');
+  final _metaStore = stringMapStoreFactory.store('meta');
+
+  List<Item> items = [];
+  List<Party> parties = [];
+  List<Sale> vouchers = []; // newest first, every kind
+  List<Payment> payments = []; // newest first
+  List<Expense> expenses = []; // newest first
+  List<TableOrder> openTables = [];
+  List<Kot> kots = []; // newest first
+  List<BinEntry> bin = []; // newest first
+  Settings settings = Settings();
+  Map<String, int> _seq = {};
+  Map<String, Object?> _flags = {};
+  String deviceCode = '';
+  String deviceId = '';
+  CloudHook? cloud;
+
+  String get deviceLabel => deviceCode.isEmpty ? 'another device' : 'device $deviceCode';
+
+  /// 'owner', 'manager' or 'staff'. Without cloud login the device user is the owner.
+  String role = 'owner';
+  bool get isOwner => role == 'owner';
+
+  /// Owner or manager: edit/cancel/delete, reports, purchases, expenses, items.
+  bool get canManage => role != 'staff';
+
+  Future<void> setRole(String r) async {
+    role = r;
+    await setFlag('role', r);
+    notifyListeners();
+  }
+
+  void _push(String col, String id, Map<String, Object?> m) => cloud?.push(col, id, m);
+  void _remove(String col, String id) => cloud?.remove(col, id);
+
+  Future<void> init() async {
+    _db = await openAppDatabase('kalino_pos.db');
+    await _loadAll();
+    if (!settings.seeded) {
+      await _seedSampleMenu();
+      settings.seeded = true;
+      await saveSettings(settings);
+    }
+    await purgeBin();
+  }
+
+  Future<void> _loadAll() async {
+    items = (await _itemsStore.find(_db)).map((r) => Item.fromMap(r.value)).toList();
+    parties =
+        (await _partiesStore.find(_db)).map((r) => Party.fromMap(r.value)).toList();
+    vouchers = (await _salesStore.find(_db)).map((r) => Sale.fromMap(r.value)).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    payments =
+        (await _paymentsStore.find(_db)).map((r) => Payment.fromMap(r.value)).toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+    expenses =
+        (await _expensesStore.find(_db)).map((r) => Expense.fromMap(r.value)).toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+    openTables = (await _tablesStore.find(_db))
+        .map((r) => TableOrder.fromMap(r.value))
+        .toList();
+    kots = (await _kotsStore.find(_db)).map((r) => Kot.fromMap(r.value)).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    bin = (await _binStore.find(_db)).map((r) => BinEntry.fromMap(r.value)).toList()
+      ..sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+
+    final s = await _metaStore.record('settings').get(_db);
+    settings = s != null ? Settings.fromMap(s) : Settings();
+    final seq = await _metaStore.record('seq').get(_db) ?? const {};
+    _seq = seq.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 1));
+    _flags = Map<String, Object?>.from(await _metaStore.record('flags').get(_db) ?? const {});
+    deviceCode = (_flags['device'] as String?) ?? '';
+    deviceId = (_flags['deviceId'] as String?) ?? '';
+    if (deviceId.isEmpty) {
+      deviceId = newId();
+      _flags['deviceId'] = deviceId;
+      await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
+    }
+    role = (_flags['role'] as String?) ?? 'owner';
+    // Step 1 stored the sale counter as 'bill'.
+    if (_seq.containsKey('bill') && !_seq.containsKey('sale')) {
+      _seq['sale'] = _seq['bill']!;
+    }
+    _sortItems();
+    _sortParties();
+  }
+
+  int _peek(String key) => _seq[key] ?? 1;
+
+  Future<int> _take(String key, DatabaseClient txn) async {
+    final n = _peek(key);
+    _seq[key] = n + 1;
+    await _metaStore.record('seq').put(txn, Map<String, Object?>.from(_seq));
+    return n;
+  }
+
+  // ================================================================ Items
+  List<String> get categories {
+    final set = <String>{for (final i in items) i.category};
+    return set.toList()..sort();
+  }
+
+  Item? itemById(String id) {
+    for (final i in items) {
+      if (i.id == id) return i;
+    }
+    return null;
+  }
+
+  /// Opening stock + purchases - sales.
+  int stockOf(String itemId) {
+    final item = itemById(itemId);
+    var s = item?.openingStock ?? 0;
+    for (final v in vouchers) {
+      if (!v.counts) continue;
+      for (final l in v.lines) {
+        if (l.itemId != itemId) continue;
+        s += v.kind == VKind.purchase ? l.qty : -l.qty;
+      }
+    }
+    return s;
+  }
+
+  List<Item> get lowStockItems => items
+      .where((i) => i.trackStock && stockOf(i.id) <= i.lowStock)
+      .toList();
+
+  Future<void> saveItem(Item item) async {
+    final idx = items.indexWhere((e) => e.id == item.id);
+    if (idx >= 0) {
+      items[idx] = item;
+    } else {
+      items.add(item);
+    }
+    _sortItems();
+    await _itemsStore.record(item.id).put(_db, item.toMap());
+    _push('items', item.id, item.toMap());
+    notifyListeners();
+  }
+
+  Future<void> deleteItem(String id) async {
+    final it = itemById(id);
+    if (it != null) await _toBin('items', id, it.toMap(), 'Item: ${it.name}');
+    items.removeWhere((e) => e.id == id);
+    await _itemsStore.record(id).delete(_db);
+    _remove('items', id);
+    notifyListeners();
+  }
+
+  void _sortItems() => items.sort((a, b) {
+        final c = a.category.toLowerCase().compareTo(b.category.toLowerCase());
+        return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+
+  // ================================================================ Parties
+  Party? partyById(String? id) {
+    if (id == null) return null;
+    for (final p in parties) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// Positive = party owes you. Negative = you owe the party.
+  int partyBalance(String partyId) {
+    var bal = partyById(partyId)?.opening ?? 0;
+    for (final v in vouchers) {
+      if (v.partyId != partyId) continue;
+      bal += v.kind == VKind.purchase ? -v.due : v.due;
+    }
+    for (final p in payments) {
+      if (p.partyId != partyId) continue;
+      bal += p.dir == PayDir.moneyIn ? -p.amount : p.amount;
+    }
+    return bal;
+  }
+
+  Future<void> saveParty(Party party) async {
+    final idx = parties.indexWhere((e) => e.id == party.id);
+    if (idx >= 0) {
+      parties[idx] = party;
+    } else {
+      parties.add(party);
+    }
+    _sortParties();
+    await _partiesStore.record(party.id).put(_db, party.toMap());
+    _push('parties', party.id, party.toMap());
+    notifyListeners();
+  }
+
+  Future<void> deleteParty(String id) async {
+    final p = partyById(id);
+    if (p != null) await _toBin('parties', id, p.toMap(), 'Party: ${p.name}');
+    parties.removeWhere((e) => e.id == id);
+    await _partiesStore.record(id).delete(_db);
+    _remove('parties', id);
+    notifyListeners();
+  }
+
+  void _sortParties() =>
+      parties.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  // ================================================================ Vouchers
+  List<Sale> get sales => vouchers.where((v) => v.kind == VKind.sale).toList();
+
+  List<Sale> ofKind(VKind k) => vouchers.where((v) => v.kind == k).toList();
+
+  Sale? voucherById(String? id) {
+    if (id == null) return null;
+    for (final v in vouchers) {
+      if (v.id == id) return v;
+    }
+    return null;
+  }
+
+  /// Creates a new voucher, or replaces [editing] (keeps its number and date).
+  Future<Sale> saveVoucher({
+    required VKind kind,
+    required List<SaleLine> lines,
+    Sale? editing,
+    String? partyId,
+    int discount = 0,
+    PayMode mode = PayMode.cash,
+    OrderType orderType = OrderType.dineIn,
+    String table = '',
+    String note = '',
+    String refNo = '',
+  }) async {
+    final party = partyById(partyId);
+    late Sale sale;
+    await _db.transaction((txn) async {
+      sale = Sale(
+        id: editing?.id ?? newId(),
+        kind: kind,
+        no: editing?.no ?? await _take(kind.name, txn),
+        date: editing?.date ?? DateTime.now().millisecondsSinceEpoch,
+        partyId: party?.id,
+        partyName: party?.name ?? '',
+        lines: lines.map((l) => l.copy()).toList(),
+        gstInclusive: editing?.gstInclusive ?? settings.gstInclusive,
+        discount: discount,
+        mode: mode,
+        orderType: orderType,
+        table: table,
+        note: note,
+        refNo: refNo,
+        dev: editing?.dev ?? deviceCode,
+        convertedTo: editing?.convertedTo,
+      );
+      await _salesStore.record(sale.id).put(txn, sale.toMap());
+    });
+    _push('sales', sale.id, sale.toMap());
+    vouchers.removeWhere((v) => v.id == sale.id);
+    vouchers.insert(0, sale);
+    vouchers.sort((a, b) => b.date.compareTo(a.date));
+    notifyListeners();
+    return sale;
+  }
+
+  Future<void> cancelVoucher(Sale v) async {
+    v.cancelled = true;
+    await _salesStore.record(v.id).put(_db, v.toMap());
+    _push('sales', v.id, v.toMap());
+    notifyListeners();
+  }
+
+  /// Undo a cancel.
+  Future<void> uncancelVoucher(Sale v) async {
+    v.cancelled = false;
+    await _salesStore.record(v.id).put(_db, v.toMap());
+    _push('sales', v.id, v.toMap());
+    notifyListeners();
+  }
+
+  // ================================================================ Recycle bin
+  Future<void> _toBin(String col, String id, Map<String, Object?> data, String label) async {
+    final e = BinEntry(
+      id: id,
+      col: col,
+      label: label,
+      deletedAt: DateTime.now().millisecondsSinceEpoch,
+      by: deviceLabel,
+      data: data,
+    );
+    bin.removeWhere((x) => x.id == id);
+    bin.insert(0, e);
+    await _binStore.record(id).put(_db, e.toMap());
+    _push('bin', id, e.toMap());
+  }
+
+  Future<void> restoreFromBin(BinEntry e) async {
+    applyRemote(e.col, e.id, e.data); // puts it back in memory + local db
+    _push(e.col, e.id, e.data);
+    bin.removeWhere((x) => x.id == e.id);
+    await _binStore.record(e.id).delete(_db);
+    _remove('bin', e.id);
+    flushRemote();
+    notifyListeners();
+  }
+
+  /// Permanently removes bin entries older than 30 days.
+  Future<void> purgeBin() async {
+    if (!canManage) return;
+    final cutoff = DateTime.now().subtract(const Duration(days: 30)).millisecondsSinceEpoch;
+    final old = bin.where((e) => e.deletedAt < cutoff).toList();
+    for (final e in old) {
+      bin.remove(e);
+      await _binStore.record(e.id).delete(_db);
+      _remove('bin', e.id);
+    }
+    if (old.isNotEmpty) notifyListeners();
+  }
+
+  // ================================================================ Backup reminder
+  DateTime? get lastBackup {
+    final v = _flags['lastBackup'];
+    return v is int ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+  }
+
+  bool get backupDue {
+    final l = lastBackup;
+    return l == null || DateTime.now().difference(l).inDays >= 7;
+  }
+
+  Future<void> markBackedUp() async {
+    await setFlag('lastBackup', DateTime.now().millisecondsSinceEpoch);
+    notifyListeners();
+  }
+
+  /// Estimate / order -> sale bill.
+  Future<Sale> convertToSale(Sale src) async {
+    final sale = await saveVoucher(
+      kind: VKind.sale,
+      lines: src.lines,
+      partyId: src.partyId,
+      discount: src.discount,
+      mode: src.mode,
+      orderType: src.orderType,
+      table: src.table,
+      note: src.note,
+    );
+    src.convertedTo = sale.id;
+    await _salesStore.record(src.id).put(_db, src.toMap());
+    _push('sales', src.id, src.toMap());
+    notifyListeners();
+    return sale;
+  }
+
+  List<Sale> between(VKind kind, DateTime from, DateTime to) => vouchers
+      .where((v) =>
+          v.kind == kind && !v.dateTime.isBefore(from) && v.dateTime.isBefore(to))
+      .toList();
+
+  // ================================================================ Tables & KOT
+  List<String> get tableNames =>
+      [for (var i = 1; i <= settings.tables; i++) '$i'];
+
+  TableOrder? tableOrder(String table) {
+    for (final t in openTables) {
+      if (t.table == table) return t;
+    }
+    return null;
+  }
+
+  TableOrder startTable(String table) =>
+      tableOrder(table) ??
+      TableOrder(
+          id: newId(), table: table, startedAt: DateTime.now().millisecondsSinceEpoch);
+
+  Future<void> saveTable(TableOrder t) async {
+    if (t.lines.isEmpty && t.sent.isEmpty) {
+      openTables.removeWhere((e) => e.id == t.id);
+      await _tablesStore.record(t.id).delete(_db);
+      _remove('tables', t.id);
+    } else {
+      final idx = openTables.indexWhere((e) => e.id == t.id);
+      if (idx >= 0) {
+        openTables[idx] = t;
+      } else {
+        openTables.add(t);
+      }
+      await _tablesStore.record(t.id).put(_db, t.toMap());
+      _push('tables', t.id, t.toMap());
+    }
+    notifyListeners();
+  }
+
+  Future<void> closeTable(TableOrder t) async {
+    openTables.removeWhere((e) => e.id == t.id);
+    await _tablesStore.record(t.id).delete(_db);
+    _remove('tables', t.id);
+    notifyListeners();
+  }
+
+  /// Creates a KOT. Returns null if there is nothing to send.
+  Future<Kot?> addKot(String label, List<SaleLine> lines, {String note = ''}) async {
+    if (lines.isEmpty) return null;
+    late Kot kot;
+    await _db.transaction((txn) async {
+      kot = Kot(
+        id: newId(),
+        no: await _take('kot', txn),
+        date: DateTime.now().millisecondsSinceEpoch,
+        label: label,
+        lines: lines.map((l) => l.copy()).toList(),
+        note: note,
+      );
+      await _kotsStore.record(kot.id).put(txn, kot.toMap());
+    });
+    _push('kots', kot.id, kot.toMap());
+    kots.insert(0, kot);
+    notifyListeners();
+    return kot;
+  }
+
+  /// Sends new items of a table to the kitchen.
+  Future<Kot?> sendTableKot(TableOrder t) async {
+    final kot = await addKot('Table ${t.table}', t.unsent, note: t.note);
+    if (kot != null) {
+      t.sent = {for (final l in t.lines) l.itemId: l.qty};
+      await saveTable(t);
+    }
+    return kot;
+  }
+
+  // ================================================================ Payments
+  List<Payment> paymentsOf(PayDir d) => payments.where((p) => p.dir == d).toList();
+
+  Future<Payment> addPayment({
+    required PayDir dir,
+    String? partyId,
+    required int amount,
+    PayMode mode = PayMode.cash,
+    String note = '',
+    DateTime? date,
+  }) async {
+    final party = partyById(partyId);
+    late Payment p;
+    await _db.transaction((txn) async {
+      p = Payment(
+        id: newId(),
+        dir: dir,
+        no: await _take(dir.name, txn),
+        date: (date ?? DateTime.now()).millisecondsSinceEpoch,
+        partyId: party?.id,
+        partyName: party?.name ?? '',
+        amount: amount,
+        mode: mode,
+        note: note,
+      );
+      await _paymentsStore.record(p.id).put(txn, p.toMap());
+    });
+    _push('payments', p.id, p.toMap());
+    payments.insert(0, p);
+    payments.sort((a, b) => b.date.compareTo(a.date));
+    notifyListeners();
+    return p;
+  }
+
+  Future<void> deletePayment(Payment p) async {
+    await _toBin('payments', p.id, p.toMap(),
+        '${p.dir.label} #${p.no}  ${money(p.amount)}${p.partyName.isEmpty ? '' : '  ${p.partyName}'}');
+    payments.removeWhere((e) => e.id == p.id);
+    await _paymentsStore.record(p.id).delete(_db);
+    _remove('payments', p.id);
+    notifyListeners();
+  }
+
+  // ================================================================ Expenses
+  List<String> get expenseCats {
+    final set = <String>{...expenseCategories, for (final e in expenses) e.category};
+    return set.toList();
+  }
+
+  Future<Expense> addExpense({
+    required String category,
+    required int amount,
+    PayMode mode = PayMode.cash,
+    String note = '',
+    DateTime? date,
+  }) async {
+    late Expense e;
+    await _db.transaction((txn) async {
+      e = Expense(
+        id: newId(),
+        no: await _take('expense', txn),
+        date: (date ?? DateTime.now()).millisecondsSinceEpoch,
+        category: category,
+        amount: amount,
+        mode: mode,
+        note: note,
+      );
+      await _expensesStore.record(e.id).put(txn, e.toMap());
+    });
+    _push('expenses', e.id, e.toMap());
+    expenses.insert(0, e);
+    expenses.sort((a, b) => b.date.compareTo(a.date));
+    notifyListeners();
+    return e;
+  }
+
+  Future<void> deleteExpense(Expense e) async {
+    await _toBin('expenses', e.id, e.toMap(), 'Expense: ${e.category}  ${money(e.amount)}');
+    expenses.removeWhere((x) => x.id == e.id);
+    await _expensesStore.record(e.id).delete(_db);
+    _remove('expenses', e.id);
+    notifyListeners();
+  }
+
+  // ================================================================ Settings
+  Future<void> saveSettings(Settings s, {bool fromCloud = false}) async {
+    settings = s;
+    await _metaStore.record('settings').put(_db, s.toMap());
+    if (!fromCloud) cloud?.pushSettings(sharedSettings);
+    notifyListeners();
+  }
+
+  Map<String, Object?> get sharedSettings =>
+      Map<String, Object?>.from(settings.toMap())..removeWhere((k, _) => deviceOnlySettings.contains(k));
+
+  /// Settings changed on another device: keep this device's printer and paper.
+  Future<void> applyRemoteSettings(Map<String, Object?> m) async {
+    final local = settings.toMap();
+    final merged = <String, Object?>{...local, ...m};
+    for (final k in deviceOnlySettings) {
+      merged[k] = local[k];
+    }
+    await saveSettings(Settings.fromMap(merged), fromCloud: true);
+  }
+
+  Future<void> setDeviceCode(String code) async {
+    deviceCode = code.trim().toUpperCase();
+    await setFlag('device', deviceCode);
+    notifyListeners();
+  }
+
+  Object? flag(String key) => _flags[key];
+
+  Future<void> setFlag(String key, Object? value) async {
+    _flags[key] = value;
+    await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
+  }
+
+  // ================================================================ Cloud
+  static const syncedCollections = [
+    'items',
+    'parties',
+    'sales',
+    'payments',
+    'expenses',
+    'tables',
+    'kots',
+    'bin',
+  ];
+
+  StoreRef<String, Map<String, Object?>> _storeFor(String col) => switch (col) {
+        'items' => _itemsStore,
+        'parties' => _partiesStore,
+        'sales' => _salesStore,
+        'payments' => _paymentsStore,
+        'expenses' => _expensesStore,
+        'tables' => _tablesStore,
+        'bin' => _binStore,
+        _ => _kotsStore,
+      };
+
+  /// All local records of a collection, as maps (for the first upload).
+  Map<String, Map<String, Object?>> localDocs(String col) => switch (col) {
+        'items' => {for (final e in items) e.id: e.toMap()},
+        'parties' => {for (final e in parties) e.id: e.toMap()},
+        'sales' => {for (final e in vouchers) e.id: e.toMap()},
+        'payments' => {for (final e in payments) e.id: e.toMap()},
+        'expenses' => {for (final e in expenses) e.id: e.toMap()},
+        'tables' => {for (final e in openTables) e.id: e.toMap()},
+        'bin' => {for (final e in bin) e.id: e.toMap()},
+        _ => {for (final e in kots) e.id: e.toMap()},
+      };
+
+  bool _remoteDirty = false;
+
+  /// A record changed on another device (data == null means deleted).
+  void applyRemote(String col, String id, Map<String, Object?>? data) {
+    void up<T>(List<T> list, String Function(T) idOf, T? v) {
+      final i = list.indexWhere((e) => idOf(e) == id);
+      if (v == null) {
+        if (i >= 0) list.removeAt(i);
+      } else if (i >= 0) {
+        list[i] = v;
+      } else {
+        list.add(v);
+      }
+    }
+
+    switch (col) {
+      case 'items':
+        up<Item>(items, (e) => e.id, data == null ? null : Item.fromMap(data));
+      case 'parties':
+        up<Party>(parties, (e) => e.id, data == null ? null : Party.fromMap(data));
+      case 'sales':
+        up<Sale>(vouchers, (e) => e.id, data == null ? null : Sale.fromMap(data));
+      case 'payments':
+        up<Payment>(payments, (e) => e.id, data == null ? null : Payment.fromMap(data));
+      case 'expenses':
+        up<Expense>(expenses, (e) => e.id, data == null ? null : Expense.fromMap(data));
+      case 'tables':
+        up<TableOrder>(openTables, (e) => e.id, data == null ? null : TableOrder.fromMap(data));
+      case 'kots':
+        up<Kot>(kots, (e) => e.id, data == null ? null : Kot.fromMap(data));
+      case 'bin':
+        up<BinEntry>(bin, (e) => e.id, data == null ? null : BinEntry.fromMap(data));
+      default:
+        return;
+    }
+    final st = _storeFor(col);
+    unawaited(data == null ? st.record(id).delete(_db) : st.record(id).put(_db, data));
+    _remoteDirty = true;
+  }
+
+  /// Call after a batch of [applyRemote] calls to refresh the screens.
+  void flushRemote() {
+    if (!_remoteDirty) return;
+    _remoteDirty = false;
+    vouchers.sort((a, b) => b.date.compareTo(a.date));
+    payments.sort((a, b) => b.date.compareTo(a.date));
+    expenses.sort((a, b) => b.date.compareTo(a.date));
+    kots.sort((a, b) => b.date.compareTo(a.date));
+    bin.sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+    _sortItems();
+    _sortParties();
+    notifyListeners();
+  }
+
+  // ================================================================ Backup
+  String exportJson() => jsonEncode({
+        'app': 'kalino_pos',
+        'version': 2,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'settings': settings.toMap(),
+        'seq': _seq,
+        'items': items.map((e) => e.toMap()).toList(),
+        'parties': parties.map((e) => e.toMap()).toList(),
+        'sales': vouchers.map((e) => e.toMap()).toList(),
+        'payments': payments.map((e) => e.toMap()).toList(),
+        'expenses': expenses.map((e) => e.toMap()).toList(),
+        'tables': openTables.map((e) => e.toMap()).toList(),
+        'kots': kots.map((e) => e.toMap()).toList(),
+        'bin': bin.map((e) => e.toMap()).toList(),
+      });
+
+  String get backupFileName {
+    final d = DateTime.now();
+    return 'kalino-backup-${d.year}-${two(d.month)}-${two(d.day)}.json';
+  }
+
+  /// Replaces ALL data with the backup. Throws if the file is not a backup.
+  Future<void> importJson(String text) async {
+    final data = jsonDecode(text) as Map<String, Object?>;
+    if (data['app'] != 'kalino_pos') {
+      throw const FormatException('This is not a Kalino POS backup file');
+    }
+    List<Map<String, Object?>> list(String k) => ((data[k] as List?) ?? const [])
+        .map((e) => Map<String, Object?>.from(e as Map))
+        .toList();
+    await _db.transaction((txn) async {
+      for (final st in [
+        _itemsStore,
+        _partiesStore,
+        _salesStore,
+        _paymentsStore,
+        _expensesStore,
+        _tablesStore,
+        _kotsStore,
+        _binStore,
+        _metaStore,
+      ]) {
+        await st.delete(txn);
+      }
+      Future<void> putAll(StoreRef<String, Map<String, Object?>> st, String key) async {
+        for (final m in list(key)) {
+          await st.record(m['id'] as String).put(txn, m);
+        }
+      }
+
+      await putAll(_itemsStore, 'items');
+      await putAll(_partiesStore, 'parties');
+      await putAll(_salesStore, 'sales');
+      await putAll(_paymentsStore, 'payments');
+      await putAll(_expensesStore, 'expenses');
+      await putAll(_tablesStore, 'tables');
+      await putAll(_kotsStore, 'kots');
+      await putAll(_binStore, 'bin');
+      final s = data['settings'];
+      if (s is Map) {
+        await _metaStore.record('settings').put(txn, Map<String, Object?>.from(s));
+      }
+      final q = data['seq'];
+      if (q is Map) {
+        await _metaStore.record('seq').put(txn, Map<String, Object?>.from(q));
+      }
+    });
+    await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
+    await _loadAll();
+    final c = cloud;
+    if (c != null) {
+      for (final col in syncedCollections) {
+        localDocs(col).forEach((id, m) => c.push(col, id, m));
+      }
+      c.pushSettings(sharedSettings);
+    }
+    notifyListeners();
+  }
+
+  /// Removes all business data from this device (used when a staff member
+  /// signs out or loses access, so the data does not stay on their phone).
+  Future<void> wipeLocal() async {
+    final keepPrinter = settings;
+    await _db.transaction((txn) async {
+      for (final st in [
+        _itemsStore,
+        _partiesStore,
+        _salesStore,
+        _paymentsStore,
+        _expensesStore,
+        _tablesStore,
+        _kotsStore,
+        _binStore,
+      ]) {
+        await st.delete(txn);
+      }
+    });
+    bin = [];
+    items = [];
+    parties = [];
+    vouchers = [];
+    payments = [];
+    expenses = [];
+    openTables = [];
+    kots = [];
+    final fresh = Settings(seeded: true)
+      ..printerMac = keepPrinter.printerMac
+      ..printerName = keepPrinter.printerName
+      ..paper = keepPrinter.paper;
+    settings = fresh;
+    await _metaStore.record('settings').put(_db, fresh.toMap());
+    _flags.removeWhere((k, _) => k.startsWith('synced_') || k == 'biz');
+    _flags['role'] = 'owner';
+    role = 'owner';
+    await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
+    notifyListeners();
+  }
+
+  // Sample menu so the app is usable on first open. Edit or delete freely.
+  Future<void> _seedSampleMenu() async {
+    if (items.isNotEmpty) return;
+    final sample = <Item>[
+      Item(id: newId(), name: 'Chicken Dum Biryani', category: 'Biryani', price: 25000, veg: false),
+      Item(id: newId(), name: 'Mutton Biryani', category: 'Biryani', price: 35000, veg: false),
+      Item(id: newId(), name: 'Veg Biryani', category: 'Biryani', price: 18000),
+      Item(id: newId(), name: 'Egg Biryani', category: 'Biryani', price: 20000, veg: false),
+      Item(id: newId(), name: 'Chicken 65', category: 'Starters', price: 22000, veg: false),
+      Item(id: newId(), name: 'Paneer 65', category: 'Starters', price: 20000),
+      Item(id: newId(), name: 'Raita', category: 'Extras', price: 3000),
+      Item(id: newId(), name: 'Water Bottle', category: 'Drinks', price: 2000, gst: 0),
+      Item(id: newId(), name: 'Soft Drink', category: 'Drinks', price: 4000),
+    ];
+    for (final i in sample) {
+      items.add(i);
+      await _itemsStore.record(i.id).put(_db, i.toMap());
+    }
+    _sortItems();
+  }
+}
+
+/// Makes the store available to every screen. Screens that call
+/// [StoreScope.of] rebuild automatically when data changes.
+class StoreScope extends InheritedNotifier<AppStore> {
+  const StoreScope({super.key, required AppStore store, required super.child})
+      : super(notifier: store);
+
+  static AppStore of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<StoreScope>()!.notifier!;
+
+  static AppStore read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<StoreScope>()!.notifier!;
+}
