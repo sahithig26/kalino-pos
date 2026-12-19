@@ -296,6 +296,17 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// One-tap change of how a bill was paid (from the dashboard).
+  Future<void> setVoucherMode(Sale v, PayMode m) async {
+    if (v.mode == m) return;
+    final nv = v.withMode(m);
+    final i = vouchers.indexWhere((x) => x.id == v.id);
+    if (i >= 0) vouchers[i] = nv;
+    await _salesStore.record(v.id).put(_db, nv.toMap());
+    _push('sales', v.id, nv.toMap());
+    notifyListeners();
+  }
+
   /// Undo a cancel.
   Future<void> uncancelVoucher(Sale v) async {
     v.cancelled = false;

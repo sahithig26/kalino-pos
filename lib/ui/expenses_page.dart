@@ -197,7 +197,7 @@ class _ExpenseFormPageState extends State<ExpenseFormPage> {
             const SizedBox(height: 12),
             const Text('Paid by', style: TextStyle(color: Colors.grey)),
             Wrap(spacing: 8, children: [
-              for (final m in [PayMode.cash, PayMode.upi, PayMode.card])
+              for (final m in [PayMode.cash, PayMode.upi, PayMode.card, PayMode.cheque])
                 ChoiceChip(
                   label: Text(m.label),
                   selected: _mode == m,

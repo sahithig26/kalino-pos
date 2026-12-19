@@ -4,6 +4,9 @@ import '../cloud/cloud_sync.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import 'billing_page.dart';
+import 'cloud_page.dart';
+import 'devices_page.dart';
+import 'greetings_page.dart';
 import 'dashboard_page.dart';
 import 'expenses_page.dart';
 import 'items_page.dart';
@@ -74,9 +77,28 @@ class Shell extends StatelessWidget {
           Dest.kots => const KotsPage(),
           Dest.settings => const SettingsPage(),
         };
+        const tabs = [Dest.dashboard, Dest.parties, Dest.items, Dest.settings];
+        final tabIndex = tabs.indexOf(dest);
         return Scaffold(
           key: shellKey,
           drawer: wide ? null : const Drawer(child: SideMenu()),
+          // Phone bottom bar, like EZO: Dashboard / Party / Inventory / Settings.
+          bottomNavigationBar: wide || dest == Dest.newBill
+              ? null
+              : NavigationBar(
+                  height: 64,
+                  selectedIndex: tabIndex < 0 ? 0 : tabIndex,
+                  indicatorColor:
+                      tabIndex < 0 ? Colors.transparent : null,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  onDestinationSelected: (i) => currentDest.value = tabs[i],
+                  destinations: const [
+                    NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Dashboard'),
+                    NavigationDestination(icon: Icon(Icons.person_outline), label: 'Party'),
+                    NavigationDestination(icon: Icon(Icons.category_outlined), label: 'Inventory'),
+                    NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
+                  ],
+                ),
           body: wide
               ? Row(children: [
                   const SizedBox(width: 270, child: SideMenu()),
@@ -164,6 +186,17 @@ class SideMenu extends StatelessWidget {
           onTap: () => go(d),
         );
 
+    Widget push(String label, IconData icon, WidgetBuilder builder) => ListTile(
+          dense: true,
+          leading: Icon(icon),
+          title: Text(label, style: const TextStyle(fontSize: 15)),
+          onTap: () {
+            final nav = Navigator.of(context);
+            if (!isWide(context)) nav.maybePop();
+            nav.push(MaterialPageRoute(builder: builder));
+          },
+        );
+
     final open = store.openTables.length;
     final manage = store.canManage;
     return Material(
@@ -235,6 +268,12 @@ class SideMenu extends StatelessWidget {
           entry('10. Item List', Icons.category_outlined, Dest.items),
           entry('11. Party List', Icons.person_outline, Dest.parties),
           entry('12. Kot List', Icons.print_outlined, Dest.kots),
+          if (store.isOwner)
+            push('13. Staff List', Icons.support_agent, (_) =>
+                cloudSync?.connected == true ? const StaffPage() : const CloudPage()),
+          if (manage) push('14. Greetings', Icons.celebration_outlined, (_) => const GreetingsPage()),
+          if (store.isOwner)
+            push('15. Active Devices', Icons.devices_outlined, (_) => const DevicesPage()),
           entry('Tables', Icons.table_restaurant_outlined, Dest.tables,
               badge: open > 0 ? '$open' : null),
           const Divider(),

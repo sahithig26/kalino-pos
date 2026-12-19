@@ -154,13 +154,14 @@ List<SaleLine> _lines(Object? v) => ((v as List?) ?? const [])
 
 // ---------------------------------------------------------------- Enums
 
-enum PayMode { cash, upi, card, credit }
+enum PayMode { cash, upi, card, cheque, credit }
 
 extension PayModeLabel on PayMode {
   String get label => switch (this) {
         PayMode.cash => 'Cash',
         PayMode.upi => 'UPI',
         PayMode.card => 'Card',
+        PayMode.cheque => 'Cheque',
         PayMode.credit => 'Credit',
       };
 }
@@ -321,6 +322,9 @@ class Sale {
   });
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
+
+  /// Same bill with a different payment mode.
+  Sale withMode(PayMode m) => Sale.fromMap({...toMap(), 'mode': m.name});
 
   /// Counts towards money/stock (estimates and orders don't).
   bool get counts =>
@@ -658,6 +662,7 @@ class Settings {
   bool upiQrOnBill;
   int tables;
   bool kotWithQuickBill;
+  String helpPhone;
 
   Settings({
     this.bizName = 'Kalino Biryani House',
@@ -675,6 +680,7 @@ class Settings {
     this.upiQrOnBill = true,
     this.tables = 10,
     this.kotWithQuickBill = false,
+    this.helpPhone = '',
   });
 
   Map<String, Object?> toMap() => {
@@ -693,6 +699,7 @@ class Settings {
         'upiQrOnBill': upiQrOnBill,
         'tables': tables,
         'kotWithQuickBill': kotWithQuickBill,
+        'helpPhone': helpPhone,
       };
 
   factory Settings.fromMap(Map<String, Object?> m) => Settings(
@@ -711,6 +718,7 @@ class Settings {
         upiQrOnBill: _b(m['upiQrOnBill'], true),
         tables: _i(m['tables'], 10),
         kotWithQuickBill: _b(m['kotWithQuickBill']),
+        helpPhone: _s(m['helpPhone']),
       );
 
   Settings copy() => Settings.fromMap(toMap());

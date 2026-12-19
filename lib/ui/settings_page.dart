@@ -25,7 +25,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late Settings _s;
   late final TextEditingController _name, _address, _phone, _gstin, _footer, _prefix, _upi,
-      _tables;
+      _tables, _help;
   bool _busy = false;
 
   @override
@@ -40,11 +40,12 @@ class _SettingsPageState extends State<SettingsPage> {
     _prefix = TextEditingController(text: _s.billPrefix);
     _upi = TextEditingController(text: _s.upiId);
     _tables = TextEditingController(text: '${_s.tables}');
+    _help = TextEditingController(text: _s.helpPhone);
   }
 
   @override
   void dispose() {
-    for (final c in [_name, _address, _phone, _gstin, _footer, _prefix, _upi, _tables]) {
+    for (final c in [_name, _address, _phone, _gstin, _footer, _prefix, _upi, _tables, _help]) {
       c.dispose();
     }
     super.dispose();
@@ -60,6 +61,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ..footer = _footer.text.trim()
       ..billPrefix = _prefix.text.trim()
       ..upiId = _upi.text.trim()
+      ..helpPhone = _help.text.trim()
       ..tables = t < 0 ? 0 : (t > 100 ? 100 : t);
   }
 
@@ -196,6 +198,14 @@ class _SettingsPageState extends State<SettingsPage> {
           TextField(
               controller: _footer,
               decoration: const InputDecoration(labelText: 'Bill footer message')),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _help,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(
+                labelText: 'Help phone number (optional)',
+                helperText: 'Shows a Help button on the dashboard so staff can call you'),
+          ),
           const SizedBox(height: 12),
           TextField(
               controller: _prefix,

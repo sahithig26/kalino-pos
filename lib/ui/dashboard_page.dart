@@ -4,7 +4,9 @@ import '../data/models.dart';
 import '../data/store.dart';
 import '../util/format.dart';
 import '../cloud/cloud_sync.dart';
+import '../print/bt_printer.dart';
 import '../util/backup.dart';
+import '../util/launch.dart';
 import 'cloud_page.dart';
 import 'sales_page.dart';
 import 'shell.dart';
@@ -111,6 +113,24 @@ class DashboardPage extends StatelessWidget {
     final width = MediaQuery.sizeOf(context).width;
     return AppPage(
       title: '1. Dashboard',
+      actions: [
+        if (store.settings.helpPhone.trim().isNotEmpty)
+          TextButton.icon(
+            onPressed: () => callPhone(store.settings.helpPhone.trim()),
+            icon: const Icon(Icons.call, color: Colors.white),
+            label: const Text('Help', style: TextStyle(color: Colors.white)),
+          ),
+        if (cloudSync?.connected == true)
+          IconButton(
+            tooltip: 'Sync now',
+            icon: const Icon(Icons.sync),
+            onPressed: () async {
+              toast(context, 'Syncing…');
+              final msg = await cloudSync!.syncNow();
+              if (context.mounted) toast(context, msg);
+            },
+          ),
+      ],
       fab: FloatingActionButton.extended(
         onPressed: () => currentDest.value = Dest.newBill,
         icon: const Icon(Icons.add),
@@ -119,6 +139,44 @@ class DashboardPage extends StatelessWidget {
       body: MaxWidth(
         width: 1100,
         child: ListView(padding: const EdgeInsets.all(12), children: [
+          if (cloudSync?.connected == true)
+            ListenableBuilder(
+              listenable: cloudSync!,
+              builder: (context, _) {
+                final c = cloudSync!;
+                final t = c.lastSynced;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(children: [
+                    Icon(c.hasPending ? Icons.cloud_upload : Icons.cloud_done,
+                        size: 16, color: c.hasPending ? Colors.orange : Colors.green),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        c.hasPending
+                            ? 'Waiting to upload…'
+                            : t == null
+                                ? c.status
+                                : 'Last synced ${fmtDateTime(t)}',
+                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                    ),
+                  ]),
+                );
+              },
+            ),
+          if (BtPrinter.supported && store.settings.printerMac.isEmpty)
+            Card(
+              color: Colors.purple.shade50,
+              child: ListTile(
+                leading: const Icon(Icons.print),
+                title: const Text('CONNECT PRINTER',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text('Permission | Bluetooth | Choose printer'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => currentDest.value = Dest.settings,
+              ),
+            ),
           GridView.count(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
@@ -184,10 +242,63 @@ class DashboardPage extends StatelessWidget {
           if (recent.isEmpty)
             const EmptyState(Icons.receipt_long, 'No bills yet. Tap New Bill.')
           else
-            Card(child: Column(children: [for (final s in recent) SaleTile(s)])),
+            for (final s in recent) _RecentBill(s),
           const SizedBox(height: 80),
         ]),
       ),
+    );
+  }
+}
+
+/// Recent bill with one-tap payment buttons (like EZO's UPI / CASH / CHEQUE).
+class _RecentBill extends StatelessWidget {
+  final Sale sale;
+  const _RecentBill(this.sale);
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final v = store.voucherById(sale.id) ?? sale;
+    final editable = !v.cancelled;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Column(children: [
+        SaleTile(v),
+        if (editable)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            child: Row(children: [
+              for (final m in const [PayMode.upi, PayMode.cash, PayMode.card, PayMode.cheque, PayMode.credit])
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: v.mode == m
+                        ? FilledButton(
+                            style: FilledButton.styleFrom(
+                                padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                            onPressed: () {},
+                            child: Text(m.label, style: const TextStyle(fontSize: 12)),
+                          )
+                        : OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                                padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                            onPressed: () async {
+                              if (m == PayMode.credit && v.partyId == null) {
+                                toast(context, 'Credit needs a customer. Edit the bill to add one.');
+                                return;
+                              }
+                              await store.setVoucherMode(v, m);
+                              if (context.mounted) {
+                                toast(context, 'Bill ${v.no} marked as ${m.label}');
+                              }
+                            },
+                            child: Text(m.label, style: const TextStyle(fontSize: 12)),
+                          ),
+                  ),
+                ),
+            ]),
+          ),
+      ]),
     );
   }
 }

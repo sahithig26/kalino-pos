@@ -29,6 +29,16 @@ class Member {
   Member(this.uid, this.email, this.name, this.role, this.active);
 }
 
+class DeviceInfo {
+  final String id;
+  final String label;
+  final String email;
+  final String role;
+  final String platform;
+  final DateTime lastSeen;
+  DeviceInfo(this.id, this.label, this.email, this.role, this.platform, this.lastSeen);
+}
+
 class Invite {
   final String code;
   final String role;
@@ -58,6 +68,8 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   bool syncing = false;
   bool _joining = false;
   bool _fromCache = true;
+  DateTime? lastSynced;
+  Timer? _heartbeat;
   final Set<String> _pendingCols = {};
   int _inFlight = 0;
 
@@ -92,6 +104,8 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   }
 
   Future<void> _stopListening() async {
+    _heartbeat?.cancel();
+    _heartbeat = null;
     for (final s in _subs) {
       await s.cancel();
     }
@@ -216,6 +230,10 @@ class CloudSync extends ChangeNotifier implements CloudHook {
         }
       }, onError: (Object e) => _error(e)));
 
+      // Tell the owner this device is active (Active Devices list).
+      _beat();
+      _heartbeat = Timer.periodic(const Duration(minutes: 5), (_) => _beat());
+
       // Staff: watch our own access (role change or removal).
       if (bizId != user!.uid) {
         _subs.add(_root.collection('members').doc(user!.uid).snapshots().listen((m) {
@@ -248,8 +266,49 @@ class CloudSync extends ChangeNotifier implements CloudHook {
     _updateStatus();
   }
 
+  void _beat() {
+    if (!connected) return;
+    final platform = kIsWeb ? 'Web browser' : defaultTargetPlatform.name;
+    _root.collection('devices').doc(store.deviceId).set({
+      'label': store.deviceCode.isEmpty ? '' : 'Device ${store.deviceCode}',
+      'email': user?.email ?? '',
+      'role': store.role,
+      'platform': platform,
+      'lastSeen': DateTime.now().millisecondsSinceEpoch,
+    }).catchError((Object e) => _error(e));
+  }
+
+  Stream<List<DeviceInfo>> devices() => _root.collection('devices').snapshots().map((s) {
+        final list = s.docs
+            .map((d) => DeviceInfo(
+                  d.id,
+                  (d.data()['label'] as String?) ?? '',
+                  (d.data()['email'] as String?) ?? '',
+                  (d.data()['role'] as String?) ?? '',
+                  (d.data()['platform'] as String?) ?? '',
+                  DateTime.fromMillisecondsSinceEpoch(
+                      (d.data()['lastSeen'] as num?)?.toInt() ?? 0),
+                ))
+            .toList()
+          ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
+        return list;
+      });
+
+  /// Sync button: reconnect and push everything waiting.
+  Future<String> syncNow() async {
+    if (!connected) return 'Sign in to cloud sync first (Settings → Cloud sync).';
+    try {
+      await _fs.disableNetwork();
+      await _fs.enableNetwork();
+    } catch (_) {}
+    _beat();
+    final ok = await waitForUpload(timeout: const Duration(seconds: 15));
+    return ok ? 'All changes saved to cloud' : 'No internet. Changes are safe on this device.';
+  }
+
   void _updateStatus() {
     if (!connected) return;
+    if (!hasPending && !_fromCache) lastSynced = DateTime.now();
     status = hasPending
         ? (_fromCache
             ? 'Offline — changes saved on this device, will upload when internet is back'
