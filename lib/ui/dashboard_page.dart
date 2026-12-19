@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../util/format.dart';
+import '../cloud/cloud_sync.dart';
+import '../util/backup.dart';
+import 'cloud_page.dart';
 import 'sales_page.dart';
 import 'shell.dart';
 import 'widgets.dart';
@@ -125,6 +128,36 @@ class DashboardPage extends StatelessWidget {
             mainAxisSpacing: 8,
             children: cards,
           ),
+          if (cloudSync?.available == true && cloudSync?.user == null)
+            Card(
+              color: Colors.orange.shade50,
+              child: ListTile(
+                leading: Icon(Icons.cloud_off, color: Colors.orange.shade800),
+                title: const Text('Cloud backup is OFF on this device'),
+                subtitle: const Text('Sign in so your data is safe if this device is lost'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => const CloudPage())),
+              ),
+            ),
+          if (store.canManage && store.backupDue)
+            Card(
+              color: Colors.blue.shade50,
+              child: ListTile(
+                leading: Icon(Icons.backup_outlined, color: Colors.blue.shade800),
+                title: Text(store.lastBackup == null
+                    ? 'No backup file yet'
+                    : 'Last backup was ${DateTime.now().difference(store.lastBackup!).inDays} days ago'),
+                subtitle: const Text('Take a weekly backup and save it to Google Drive'),
+                trailing: FilledButton(
+                  onPressed: () async {
+                    final err = await takeBackup(store);
+                    if (context.mounted) toast(context, err ?? 'Backup saved');
+                  },
+                  child: const Text('Backup now'),
+                ),
+              ),
+            ),
           if (low.isNotEmpty) ...[
             const SizedBox(height: 12),
             Card(

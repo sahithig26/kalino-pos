@@ -499,6 +499,9 @@ class TableOrder {
   Map<String, int> sent; // itemId -> qty already sent to kitchen
   String? partyId;
   String note;
+  String lockedBy; // device id currently editing this table
+  String lockedLabel; // shown to others, e.g. "device A"
+  int lockedAt;
 
   TableOrder({
     required this.id,
@@ -508,10 +511,19 @@ class TableOrder {
     Map<String, int>? sent,
     this.partyId,
     this.note = '',
+    this.lockedBy = '',
+    this.lockedLabel = '',
+    this.lockedAt = 0,
   })  : lines = lines ?? [],
         sent = sent ?? {};
 
   int get gross => lines.fold(0, (s, l) => s + l.amount);
+
+  /// Open on another device in the last 15 minutes?
+  bool lockedByOther(String myDevice) =>
+      lockedBy.isNotEmpty &&
+      lockedBy != myDevice &&
+      DateTime.now().millisecondsSinceEpoch - lockedAt < 15 * 60 * 1000;
 
   /// Items added since the last KOT.
   List<SaleLine> get unsent {
@@ -531,6 +543,9 @@ class TableOrder {
         'sent': sent,
         'partyId': partyId,
         'note': note,
+        'lockedBy': lockedBy,
+        'lockedLabel': lockedLabel,
+        'lockedAt': lockedAt,
       };
 
   factory TableOrder.fromMap(Map<String, Object?> m) => TableOrder(
@@ -542,6 +557,48 @@ class TableOrder {
             .map((k, v) => MapEntry(k as String, _i(v))),
         partyId: m['partyId'] as String?,
         note: _s(m['note']),
+        lockedBy: _s(m['lockedBy']),
+        lockedLabel: _s(m['lockedLabel']),
+        lockedAt: _i(m['lockedAt']),
+      );
+}
+
+/// A deleted record kept for 30 days so it can be restored.
+class BinEntry {
+  final String id; // same as the deleted record's id
+  final String col; // items / parties / payments / expenses
+  final String label; // what to show in the list
+  final int deletedAt;
+  final String by;
+  final Map<String, Object?> data;
+
+  BinEntry({
+    required this.id,
+    required this.col,
+    required this.label,
+    required this.deletedAt,
+    this.by = '',
+    required this.data,
+  });
+
+  DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(deletedAt);
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'col': col,
+        'label': label,
+        'deletedAt': deletedAt,
+        'by': by,
+        'data': data,
+      };
+
+  factory BinEntry.fromMap(Map<String, Object?> m) => BinEntry(
+        id: m['id'] as String,
+        col: _s(m['col']),
+        label: _s(m['label']),
+        deletedAt: _i(m['deletedAt']),
+        by: _s(m['by']),
+        data: Map<String, Object?>.from((m['data'] as Map?) ?? const {}),
       );
 }
 

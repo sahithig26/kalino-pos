@@ -29,6 +29,7 @@ class AppStore extends ChangeNotifier {
   final _expensesStore = stringMapStoreFactory.store('expenses');
   final _tablesStore = stringMapStoreFactory.store('tables');
   final _kotsStore = stringMapStoreFactory.store('kots');
+  final _binStore = stringMapStoreFactory.store('bin');
   final _metaStore = stringMapStoreFactory.store('meta');
 
   List<Item> items = [];
@@ -38,11 +39,15 @@ class AppStore extends ChangeNotifier {
   List<Expense> expenses = []; // newest first
   List<TableOrder> openTables = [];
   List<Kot> kots = []; // newest first
+  List<BinEntry> bin = []; // newest first
   Settings settings = Settings();
   Map<String, int> _seq = {};
   Map<String, Object?> _flags = {};
   String deviceCode = '';
+  String deviceId = '';
   CloudHook? cloud;
+
+  String get deviceLabel => deviceCode.isEmpty ? 'another device' : 'device $deviceCode';
 
   /// 'owner', 'manager' or 'staff'. Without cloud login the device user is the owner.
   String role = 'owner';
@@ -68,6 +73,7 @@ class AppStore extends ChangeNotifier {
       settings.seeded = true;
       await saveSettings(settings);
     }
+    await purgeBin();
   }
 
   Future<void> _loadAll() async {
@@ -87,6 +93,8 @@ class AppStore extends ChangeNotifier {
         .toList();
     kots = (await _kotsStore.find(_db)).map((r) => Kot.fromMap(r.value)).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
+    bin = (await _binStore.find(_db)).map((r) => BinEntry.fromMap(r.value)).toList()
+      ..sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
 
     final s = await _metaStore.record('settings').get(_db);
     settings = s != null ? Settings.fromMap(s) : Settings();
@@ -94,6 +102,12 @@ class AppStore extends ChangeNotifier {
     _seq = seq.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 1));
     _flags = Map<String, Object?>.from(await _metaStore.record('flags').get(_db) ?? const {});
     deviceCode = (_flags['device'] as String?) ?? '';
+    deviceId = (_flags['deviceId'] as String?) ?? '';
+    if (deviceId.isEmpty) {
+      deviceId = newId();
+      _flags['deviceId'] = deviceId;
+      await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
+    }
     role = (_flags['role'] as String?) ?? 'owner';
     // Step 1 stored the sale counter as 'bill'.
     if (_seq.containsKey('bill') && !_seq.containsKey('sale')) {
@@ -157,6 +171,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteItem(String id) async {
+    final it = itemById(id);
+    if (it != null) await _toBin('items', id, it.toMap(), 'Item: ${it.name}');
     items.removeWhere((e) => e.id == id);
     await _itemsStore.record(id).delete(_db);
     _remove('items', id);
@@ -205,6 +221,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteParty(String id) async {
+    final p = partyById(id);
+    if (p != null) await _toBin('parties', id, p.toMap(), 'Party: ${p.name}');
     parties.removeWhere((e) => e.id == id);
     await _partiesStore.record(id).delete(_db);
     _remove('parties', id);
@@ -275,6 +293,69 @@ class AppStore extends ChangeNotifier {
     v.cancelled = true;
     await _salesStore.record(v.id).put(_db, v.toMap());
     _push('sales', v.id, v.toMap());
+    notifyListeners();
+  }
+
+  /// Undo a cancel.
+  Future<void> uncancelVoucher(Sale v) async {
+    v.cancelled = false;
+    await _salesStore.record(v.id).put(_db, v.toMap());
+    _push('sales', v.id, v.toMap());
+    notifyListeners();
+  }
+
+  // ================================================================ Recycle bin
+  Future<void> _toBin(String col, String id, Map<String, Object?> data, String label) async {
+    final e = BinEntry(
+      id: id,
+      col: col,
+      label: label,
+      deletedAt: DateTime.now().millisecondsSinceEpoch,
+      by: deviceLabel,
+      data: data,
+    );
+    bin.removeWhere((x) => x.id == id);
+    bin.insert(0, e);
+    await _binStore.record(id).put(_db, e.toMap());
+    _push('bin', id, e.toMap());
+  }
+
+  Future<void> restoreFromBin(BinEntry e) async {
+    applyRemote(e.col, e.id, e.data); // puts it back in memory + local db
+    _push(e.col, e.id, e.data);
+    bin.removeWhere((x) => x.id == e.id);
+    await _binStore.record(e.id).delete(_db);
+    _remove('bin', e.id);
+    flushRemote();
+    notifyListeners();
+  }
+
+  /// Permanently removes bin entries older than 30 days.
+  Future<void> purgeBin() async {
+    if (!canManage) return;
+    final cutoff = DateTime.now().subtract(const Duration(days: 30)).millisecondsSinceEpoch;
+    final old = bin.where((e) => e.deletedAt < cutoff).toList();
+    for (final e in old) {
+      bin.remove(e);
+      await _binStore.record(e.id).delete(_db);
+      _remove('bin', e.id);
+    }
+    if (old.isNotEmpty) notifyListeners();
+  }
+
+  // ================================================================ Backup reminder
+  DateTime? get lastBackup {
+    final v = _flags['lastBackup'];
+    return v is int ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+  }
+
+  bool get backupDue {
+    final l = lastBackup;
+    return l == null || DateTime.now().difference(l).inDays >= 7;
+  }
+
+  Future<void> markBackedUp() async {
+    await setFlag('lastBackup', DateTime.now().millisecondsSinceEpoch);
     notifyListeners();
   }
 
@@ -409,6 +490,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deletePayment(Payment p) async {
+    await _toBin('payments', p.id, p.toMap(),
+        '${p.dir.label} #${p.no}  ${money(p.amount)}${p.partyName.isEmpty ? '' : '  ${p.partyName}'}');
     payments.removeWhere((e) => e.id == p.id);
     await _paymentsStore.record(p.id).delete(_db);
     _remove('payments', p.id);
@@ -449,6 +532,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteExpense(Expense e) async {
+    await _toBin('expenses', e.id, e.toMap(), 'Expense: ${e.category}  ${money(e.amount)}');
     expenses.removeWhere((x) => x.id == e.id);
     await _expensesStore.record(e.id).delete(_db);
     _remove('expenses', e.id);
@@ -498,6 +582,7 @@ class AppStore extends ChangeNotifier {
     'expenses',
     'tables',
     'kots',
+    'bin',
   ];
 
   StoreRef<String, Map<String, Object?>> _storeFor(String col) => switch (col) {
@@ -507,6 +592,7 @@ class AppStore extends ChangeNotifier {
         'payments' => _paymentsStore,
         'expenses' => _expensesStore,
         'tables' => _tablesStore,
+        'bin' => _binStore,
         _ => _kotsStore,
       };
 
@@ -518,6 +604,7 @@ class AppStore extends ChangeNotifier {
         'payments' => {for (final e in payments) e.id: e.toMap()},
         'expenses' => {for (final e in expenses) e.id: e.toMap()},
         'tables' => {for (final e in openTables) e.id: e.toMap()},
+        'bin' => {for (final e in bin) e.id: e.toMap()},
         _ => {for (final e in kots) e.id: e.toMap()},
       };
 
@@ -551,6 +638,8 @@ class AppStore extends ChangeNotifier {
         up<TableOrder>(openTables, (e) => e.id, data == null ? null : TableOrder.fromMap(data));
       case 'kots':
         up<Kot>(kots, (e) => e.id, data == null ? null : Kot.fromMap(data));
+      case 'bin':
+        up<BinEntry>(bin, (e) => e.id, data == null ? null : BinEntry.fromMap(data));
       default:
         return;
     }
@@ -567,6 +656,7 @@ class AppStore extends ChangeNotifier {
     payments.sort((a, b) => b.date.compareTo(a.date));
     expenses.sort((a, b) => b.date.compareTo(a.date));
     kots.sort((a, b) => b.date.compareTo(a.date));
+    bin.sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
     _sortItems();
     _sortParties();
     notifyListeners();
@@ -586,6 +676,7 @@ class AppStore extends ChangeNotifier {
         'expenses': expenses.map((e) => e.toMap()).toList(),
         'tables': openTables.map((e) => e.toMap()).toList(),
         'kots': kots.map((e) => e.toMap()).toList(),
+        'bin': bin.map((e) => e.toMap()).toList(),
       });
 
   String get backupFileName {
@@ -611,6 +702,7 @@ class AppStore extends ChangeNotifier {
         _expensesStore,
         _tablesStore,
         _kotsStore,
+        _binStore,
         _metaStore,
       ]) {
         await st.delete(txn);
@@ -628,6 +720,7 @@ class AppStore extends ChangeNotifier {
       await putAll(_expensesStore, 'expenses');
       await putAll(_tablesStore, 'tables');
       await putAll(_kotsStore, 'kots');
+      await putAll(_binStore, 'bin');
       final s = data['settings'];
       if (s is Map) {
         await _metaStore.record('settings').put(txn, Map<String, Object?>.from(s));
@@ -637,6 +730,7 @@ class AppStore extends ChangeNotifier {
         await _metaStore.record('seq').put(txn, Map<String, Object?>.from(q));
       }
     });
+    await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
     await _loadAll();
     final c = cloud;
     if (c != null) {
@@ -661,10 +755,12 @@ class AppStore extends ChangeNotifier {
         _expensesStore,
         _tablesStore,
         _kotsStore,
+        _binStore,
       ]) {
         await st.delete(txn);
       }
     });
+    bin = [];
     items = [];
     parties = [];
     vouchers = [];

@@ -9,7 +9,10 @@ import '../data/store.dart';
 import '../print/bt_printer.dart';
 import '../print/print_service.dart';
 import '../util/file_save.dart';
+import '../util/backup.dart';
+import 'bin_page.dart';
 import 'cloud_page.dart';
+import '../util/format.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
@@ -106,13 +109,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _backup() async {
-    final store = StoreScope.read(context);
-    try {
-      final bytes = Uint8List.fromList(utf8.encode(store.exportJson()));
-      await saveFile(bytes, store.backupFileName, 'application/json');
-    } catch (e) {
-      if (mounted) toast(context, 'Backup failed: $e');
-    }
+    final err = await takeBackup(StoreScope.read(context));
+    if (mounted) toast(context, err ?? 'Backup saved. Keep the file in Google Drive.');
   }
 
   Future<void> _restore() async {
@@ -282,10 +280,11 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           if (store.canManage) ...[
           const _Head('Backup'),
-          const Text(
-            'Data is saved on this device. Take a backup regularly and keep it in '
-            'Google Drive or WhatsApp. You can restore it on any phone or PC.',
-            style: TextStyle(color: Colors.grey),
+          Text(
+            'Last backup: ${store.lastBackup == null ? 'never' : fmtDateTime(store.lastBackup!)}. '
+            'Take a backup every week and keep it in Google Drive. '
+            'You can restore it on any phone or PC.',
+            style: const TextStyle(color: Colors.grey),
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -293,6 +292,12 @@ class _SettingsPageState extends State<SettingsPage> {
               onPressed: _backup,
               icon: const Icon(Icons.backup_outlined),
               label: const Text('Take backup'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const BinPage())),
+              icon: const Icon(Icons.delete_outline),
+              label: Text('Recycle Bin (${store.bin.length})'),
             ),
             if (owner)
               OutlinedButton.icon(

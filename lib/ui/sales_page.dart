@@ -288,6 +288,15 @@ class SaleDetailPage extends StatelessWidget {
                 label: const Text('Convert to Sale Bill'),
               ),
             ),
+          if (v.cancelled && store.canManage)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                onPressed: () => store.uncancelVoucher(v),
+                icon: const Icon(Icons.undo),
+                label: const Text('Undo cancel'),
+              ),
+            ),
           if (v.convertedTo != null)
             const Padding(
               padding: EdgeInsets.only(bottom: 12),

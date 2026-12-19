@@ -65,8 +65,30 @@ class TablesPage extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => BillingPage(table: store.startTable(name)))),
+                  onTap: () async {
+                    if (t != null && t.lockedByOther(store.deviceId)) {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: Text('Table $name is open on ${t.lockedLabel}'),
+                          content: const Text(
+                              'Someone may be adding items there right now. If you both edit, '
+                              'one person\'s items can be lost. Open anyway?'),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(c, false),
+                                child: const Text('Cancel')),
+                            FilledButton(
+                                onPressed: () => Navigator.pop(c, true),
+                                child: const Text('Open anyway')),
+                          ],
+                        ),
+                      );
+                      if (ok != true || !context.mounted) return;
+                    }
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => BillingPage(table: store.startTable(name))));
+                  },
                   child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: Column(
@@ -88,6 +110,9 @@ class TablesPage extends StatelessWidget {
                                   color: Colors.white,
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold)),
+                          if (t!.lockedByOther(store.deviceId))
+                            Text('Open on ${t.lockedLabel}',
+                                style: const TextStyle(color: Colors.amberAccent, fontSize: 11)),
                           Text(
                               '$mins min${unsent ? '  •  KOT pending' : ''}',
                               style: TextStyle(

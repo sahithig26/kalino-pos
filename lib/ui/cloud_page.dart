@@ -163,7 +163,7 @@ class _CloudPageState extends State<CloudPage> {
         contentPadding: EdgeInsets.zero,
         leading: Icon(
           cloud.syncing ? Icons.cloud_sync : Icons.cloud_done,
-          color: cloud.status.startsWith('Synced') ? Colors.green : Colors.orange,
+          color: cloud.hasPending ? Colors.orange : Colors.green,
           size: 36,
         ),
         title: Text(cloud.user?.email ?? 'Signed in'),
@@ -218,7 +218,18 @@ class _CloudPageState extends State<CloudPage> {
                   ? 'Data stays on this device. Sign in again to keep syncing.'
                   : 'The restaurant\'s data will be removed from this phone.',
               yes: 'Sign out')) {
-            await cloud.signOut();
+            final err = await cloud.signOut();
+            if (err != null && mounted) {
+              final force = store.isOwner &&
+                  await confirm(context, 'Not uploaded yet', '$err\n\nSign out anyway? '
+                      'Your data stays on this phone and uploads when you sign in again.',
+                      yes: 'Sign out anyway');
+              if (force) {
+                await cloud.signOut(force: true);
+              } else if (mounted && !store.isOwner) {
+                toast(context, err);
+              }
+            }
           }
         },
         icon: const Icon(Icons.logout),

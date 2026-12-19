@@ -57,6 +57,12 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   String status = 'Cloud sync is off';
   bool syncing = false;
   bool _joining = false;
+  bool _fromCache = true;
+  final Set<String> _pendingCols = {};
+  int _inFlight = 0;
+
+  /// True while some changes made on this device have not reached the cloud yet.
+  bool get hasPending => _inFlight > 0 || _pendingCols.isNotEmpty;
   final _subs = <StreamSubscription<Object?>>[];
 
   bool get connected => user != null && bizId != null;
@@ -186,7 +192,12 @@ class CloudSync extends ChangeNotifier implements CloudHook {
 
       // Live updates from other devices.
       for (final c in AppStore.syncedCollections) {
-        _subs.add(_col(c).snapshots().listen((snap) {
+        _subs.add(_col(c).snapshots(includeMetadataChanges: true).listen((snap) {
+          if (snap.metadata.hasPendingWrites) {
+            _pendingCols.add(c);
+          } else {
+            _pendingCols.remove(c);
+          }
           for (final ch in snap.docChanges) {
             if (ch.doc.metadata.hasPendingWrites) continue; // our own change
             store.applyRemote(
@@ -233,10 +244,41 @@ class CloudSync extends ChangeNotifier implements CloudHook {
 
   void _setSynced(bool fromCache) {
     syncing = false;
-    status = fromCache
-        ? 'Offline — changes will upload when internet is back'
-        : 'Synced with cloud';
+    _fromCache = fromCache;
+    _updateStatus();
+  }
+
+  void _updateStatus() {
+    if (!connected) return;
+    status = hasPending
+        ? (_fromCache
+            ? 'Offline — changes saved on this device, will upload when internet is back'
+            : 'Uploading changes…')
+        : (_fromCache ? 'Offline — all earlier changes are uploaded' : 'All changes saved to cloud ✓');
     notifyListeners();
+  }
+
+  void _track(Future<void> f) {
+    _inFlight++;
+    _updateStatus();
+    f.catchError((Object e) => _error(e)).whenComplete(() {
+      _inFlight--;
+      _updateStatus();
+    });
+  }
+
+  /// Waits up to [timeout] for every local change to reach the cloud.
+  Future<bool> waitForUpload({Duration timeout = const Duration(seconds: 8)}) async {
+    if (!connected) return true;
+    try {
+      await _fs.waitForPendingWrites().timeout(timeout);
+      _pendingCols.clear();
+      _inFlight = 0;
+      _updateStatus();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _error(Object e) {
@@ -251,19 +293,19 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   @override
   void push(String col, String id, Map<String, Object?> data) {
     if (!connected) return;
-    _col(col).doc(id).set(data).catchError((Object e) => _error(e));
+    _track(_col(col).doc(id).set(data));
   }
 
   @override
   void remove(String col, String id) {
     if (!connected) return;
-    _col(col).doc(id).delete().catchError((Object e) => _error(e));
+    _track(_col(col).doc(id).delete());
   }
 
   @override
   void pushSettings(Map<String, Object?> data) {
     if (!connected || !store.canManage) return;
-    _root.collection('meta').doc('settings').set(data).catchError((Object e) => _error(e));
+    _track(_root.collection('meta').doc('settings').set(data));
   }
 
   // ---------------------------------------------------------------- Account
@@ -328,11 +370,17 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   }
 
   /// Staff data is removed from the phone on sign-out; the owner keeps it.
-  Future<void> signOut() async {
+  /// Returns an error (and does NOT sign out) if changes are still waiting to upload.
+  Future<String?> signOut({bool force = false}) async {
+    if (!force && !await waitForUpload()) {
+      return 'Some changes have not reached the cloud yet. Connect to the internet, '
+          'wait for "All changes saved to cloud", then sign out.';
+    }
     final wasStaff = !store.isOwner;
     await _stopListening();
     await FirebaseAuth.instance.signOut();
     if (wasStaff) await store.wipeLocal();
+    return null;
   }
 
   // ---------------------------------------------------------------- Staff (owner)

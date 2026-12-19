@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../cloud/cloud_sync.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import 'billing_page.dart';
@@ -187,11 +188,15 @@ class SideMenu extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  store.settings.bizName.toUpperCase(),
-                  style: const TextStyle(
-                      color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                    store.settings.bizName.toUpperCase(),
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const SyncBadge(),
+                ]),
               ),
             ]),
           ),
@@ -237,6 +242,31 @@ class SideMenu extends StatelessWidget {
           const SizedBox(height: 24),
         ],
       ),
+    );
+  }
+}
+
+/// Small cloud status line: saved / waiting to upload / off.
+class SyncBadge extends StatelessWidget {
+  const SyncBadge({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final c = cloudSync;
+    if (c == null || !c.available) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final (IconData icon, String text) = c.user == null
+            ? (Icons.cloud_off, 'Cloud backup off')
+            : c.hasPending
+                ? (Icons.cloud_upload, 'Waiting to upload')
+                : (Icons.cloud_done, 'Saved to cloud');
+        return Row(children: [
+          Icon(icon, size: 14, color: Colors.white70),
+          const SizedBox(width: 4),
+          Text(text, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ]);
+      },
     );
   }
 }

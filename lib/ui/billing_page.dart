@@ -137,6 +137,7 @@ class _BillingPageState extends State<BillingPage> {
   String? _category;
   late final BillDraft draft;
   late final VKind kind;
+  AppStore? _store;
 
   @override
   void initState() {
@@ -152,7 +153,31 @@ class _BillingPageState extends State<BillingPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_store == null) {
+      _store = StoreScope.read(context);
+      // Mark this table as "open on this device" so others get a warning.
+      final t = widget.table;
+      if (t != null && _store!.tableOrder(t.table) != null) _lock(t);
+    }
+  }
+
+  void _lock(TableOrder t) {
+    t.lockedBy = _store!.deviceId;
+    t.lockedLabel = _store!.deviceLabel;
+    t.lockedAt = DateTime.now().millisecondsSinceEpoch;
+    _store!.saveTable(t);
+  }
+
+  @override
   void dispose() {
+    final t = widget.table;
+    final s = _store;
+    if (t != null && s != null && s.tableOrder(t.table) != null && t.lockedBy == s.deviceId) {
+      t.lockedBy = '';
+      s.saveTable(t);
+    }
     if (widget.mode == BillMode.table) draft.removeListener(_syncTable);
     if (widget.mode != BillMode.quick) draft.dispose();
     super.dispose();
@@ -164,7 +189,7 @@ class _BillingPageState extends State<BillingPage> {
     t.lines = draft.lines.map((l) => l.copy()).toList();
     t.partyId = draft.partyId;
     t.note = draft.note;
-    StoreScope.read(context).saveTable(t);
+    _lock(t);
   }
 
   String get _title => switch (widget.mode) {
