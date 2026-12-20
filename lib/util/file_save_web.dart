@@ -17,10 +17,10 @@ Future<void> saveFile(Uint8List bytes, String name, String mime) async {
 }
 
 /// Opens the browser's file chooser and returns the file's bytes.
-Future<Uint8List?> pickFileBytes() async {
+Future<Uint8List?> pickFileBytes({bool image = false}) async {
   final input = web.HTMLInputElement()
     ..type = 'file'
-    ..accept = '.json,application/json';
+    ..accept = image ? 'image/*' : '.json,application/json';
   final done = Completer<Uint8List?>();
   input.onchange = (web.Event _) {
     final files = input.files;

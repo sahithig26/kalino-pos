@@ -128,8 +128,62 @@ class AppStore extends ChangeNotifier {
 
   // ================================================================ Items
   List<String> get categories {
-    final set = <String>{for (final i in items) i.category};
-    return set.toList()..sort();
+    final set = <String>{for (final i in items) i.category, ...settings.itemCats};
+    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  }
+
+  List<String> get partyCategories {
+    final set = <String>{
+      for (final p in parties)
+        if (p.category.isNotEmpty) p.category,
+      ...settings.partyCats,
+    };
+    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  }
+
+  Future<void> addItemCategory(String name) async {
+    final n = name.trim();
+    if (n.isEmpty || categories.contains(n)) return;
+    final s = settings.copy()..itemCats = [...settings.itemCats, n];
+    await saveSettings(s);
+  }
+
+  Future<void> addPartyCategory(String name) async {
+    final n = name.trim();
+    if (n.isEmpty || partyCategories.contains(n)) return;
+    final s = settings.copy()..partyCats = [...settings.partyCats, n];
+    await saveSettings(s);
+  }
+
+  /// Renames a category on every item that uses it.
+  Future<void> renameItemCategory(String from, String to) async {
+    final t = to.trim();
+    if (t.isEmpty || t == from) return;
+    for (final i in items.where((i) => i.category == from).toList()) {
+      i.category = t;
+      await saveItem(i);
+    }
+    final s = settings.copy()
+      ..itemCats = [for (final c in settings.itemCats) c == from ? t : c];
+    await saveSettings(s);
+  }
+
+  /// Deletes a category: its items move to "General".
+  Future<void> deleteItemCategory(String name) async {
+    for (final i in items.where((i) => i.category == name).toList()) {
+      i.category = 'General';
+      await saveItem(i);
+    }
+    final s = settings.copy()..itemCats = settings.itemCats.where((c) => c != name).toList();
+    await saveSettings(s);
+  }
+
+  /// Last bill date for a party (for "3 days ago" on Select Party).
+  DateTime? lastBillFor(String partyId) {
+    for (final v in vouchers) {
+      if (v.partyId == partyId && v.kind == VKind.sale && !v.cancelled) return v.dateTime;
+    }
+    return null;
   }
 
   Item? itemById(String id) {

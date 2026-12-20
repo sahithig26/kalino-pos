@@ -244,6 +244,17 @@ class _SettingsPageState extends State<SettingsPage> {
             value: _s.kotWithQuickBill,
             onChanged: (v) => setState(() => _s.kotWithQuickBill = v),
           ),
+          if (store.isOwner)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Strict sync (recommended with many devices)'),
+              subtitle: const Text(
+                  'Pauses new bills, KOTs, payments and expenses on any device that has been offline '
+                  'for more than 2 minutes, and the Cut Off Day report waits until every device has synced. '
+                  'Keeps reports matching on all devices. Turn off if your internet is down for a long time.'),
+              value: _s.strictSync,
+              onChanged: (v) => setState(() => _s.strictSync = v),
+            ),
           ],
           const _Head('Printer'),
           const Text('Paper size'),

@@ -118,7 +118,9 @@ class BillingPage extends StatefulWidget {
   final VKind kind;
   final Sale? editing;
   final TableOrder? table;
-  const BillingPage({super.key, this.kind = VKind.sale, this.editing, this.table});
+  final String? initialParty;
+  const BillingPage(
+      {super.key, this.kind = VKind.sale, this.editing, this.table, this.initialParty});
 
   BillMode get mode => table != null
       ? BillMode.table
@@ -147,7 +149,7 @@ class _BillingPageState extends State<BillingPage> {
       BillMode.quick => quickDraft,
       BillMode.edit => BillDraft.fromSale(widget.editing!),
       BillMode.table => BillDraft.fromTable(widget.table!),
-      BillMode.newVoucher => BillDraft(),
+      BillMode.newVoucher => BillDraft()..partyId = widget.initialParty,
     };
     if (widget.mode == BillMode.table) draft.addListener(_syncTable);
   }
@@ -499,6 +501,8 @@ class _CartPanelState extends State<CartPanel> {
   Future<void> _save({required bool print}) async {
     final store = StoreScope.read(context);
     if (d.lines.isEmpty || !_validate()) return;
+    if (await strictSyncBlocks(context)) return;
+    if (!mounted) return;
     setState(() => _saving = true);
     try {
       final isTable = mode == BillMode.table;
@@ -549,6 +553,7 @@ class _CartPanelState extends State<CartPanel> {
   Future<void> _sendKot() async {
     final store = StoreScope.read(context);
     final t = widget.page.table!;
+    if (await strictSyncBlocks(context)) return;
     t.lines = d.lines.map((l) => l.copy()).toList();
     t.note = _note.text.trim();
     final kot = await store.sendTableKot(t);

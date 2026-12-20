@@ -161,6 +161,8 @@ class _PaymentFormPageState extends State<PaymentFormPage> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
+    if (await strictSyncBlocks(context)) return;
+    if (!mounted) return;
     await StoreScope.read(context).addPayment(
       dir: widget.dir,
       partyId: _partyId,

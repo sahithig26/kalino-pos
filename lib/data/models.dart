@@ -26,6 +26,10 @@ class Item {
   bool trackStock;
   int openingStock;
   int lowStock; // alert when stock <= this (0 = no alert)
+  String unit; // PCS, PLATE, KG...
+  String barcode;
+  String image; // small JPEG as base64 ('' = none)
+  bool favourite;
 
   Item({
     required this.id,
@@ -39,6 +43,10 @@ class Item {
     this.trackStock = false,
     this.openingStock = 0,
     this.lowStock = 0,
+    this.unit = '',
+    this.barcode = '',
+    this.image = '',
+    this.favourite = false,
   });
 
   Map<String, Object?> toMap() => {
@@ -53,6 +61,10 @@ class Item {
         'trackStock': trackStock,
         'openingStock': openingStock,
         'lowStock': lowStock,
+        'unit': unit,
+        'barcode': barcode,
+        'image': image,
+        'favourite': favourite,
       };
 
   factory Item.fromMap(Map<String, Object?> m) => Item(
@@ -67,6 +79,10 @@ class Item {
         trackStock: _b(m['trackStock']),
         openingStock: _i(m['openingStock']),
         lowStock: _i(m['lowStock']),
+        unit: _s(m['unit']),
+        barcode: _s(m['barcode']),
+        image: _s(m['image']),
+        favourite: _b(m['favourite']),
       );
 }
 
@@ -82,6 +98,8 @@ class Party {
   int opening; // paise. Positive = they owe you, negative = you owe them
   String gstin;
   String address;
+  String category; // groups parties on Select Party, e.g. "Tables"
+  bool favourite; // shown first under FAVOURITE PARTIES
 
   Party({
     required this.id,
@@ -91,12 +109,16 @@ class Party {
     this.opening = 0,
     this.gstin = '',
     this.address = '',
+    this.category = '',
+    this.favourite = false,
   });
 
   Map<String, Object?> toMap() => {
         'id': id,
         'name': name,
         'phone': phone,
+        'category': category,
+        'favourite': favourite,
         'type': type.name,
         'opening': opening,
         'gstin': gstin,
@@ -111,6 +133,8 @@ class Party {
         opening: _i(m['opening']),
         gstin: _s(m['gstin']),
         address: _s(m['address']),
+        category: _s(m['category']),
+        favourite: _b(m['favourite']),
       );
 }
 
@@ -663,6 +687,9 @@ class Settings {
   int tables;
   bool kotWithQuickBill;
   String helpPhone;
+  bool strictSync; // block new entries when offline > 2 min
+  List<String> itemCats; // categories created before any item uses them
+  List<String> partyCats;
 
   Settings({
     this.bizName = 'Kalino Biryani House',
@@ -681,7 +708,11 @@ class Settings {
     this.tables = 10,
     this.kotWithQuickBill = false,
     this.helpPhone = '',
-  });
+    this.strictSync = false,
+    List<String>? itemCats,
+    List<String>? partyCats,
+  })  : itemCats = itemCats ?? [],
+        partyCats = partyCats ?? [];
 
   Map<String, Object?> toMap() => {
         'bizName': bizName,
@@ -700,6 +731,9 @@ class Settings {
         'tables': tables,
         'kotWithQuickBill': kotWithQuickBill,
         'helpPhone': helpPhone,
+        'strictSync': strictSync,
+        'itemCats': itemCats,
+        'partyCats': partyCats,
       };
 
   factory Settings.fromMap(Map<String, Object?> m) => Settings(
@@ -719,6 +753,9 @@ class Settings {
         tables: _i(m['tables'], 10),
         kotWithQuickBill: _b(m['kotWithQuickBill']),
         helpPhone: _s(m['helpPhone']),
+        strictSync: _b(m['strictSync']),
+        itemCats: ((m['itemCats'] as List?) ?? const []).map((e) => '$e').toList(),
+        partyCats: ((m['partyCats'] as List?) ?? const []).map((e) => '$e').toList(),
       );
 
   Settings copy() => Settings.fromMap(toMap());

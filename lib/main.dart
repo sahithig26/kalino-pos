@@ -20,7 +20,7 @@ Future<void> main() async {
   runApp(StoreScope(store: store, child: PosApp(startError: startError)));
 }
 
-const brand = Color(0xFF4A32D4);
+const brand = Color(0xFF4B33D1); // EZO-style purple
 
 class PosApp extends StatelessWidget {
   final Object? startError;

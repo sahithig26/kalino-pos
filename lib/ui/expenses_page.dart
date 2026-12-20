@@ -148,6 +148,7 @@ class _ExpenseFormPageState extends State<ExpenseFormPage> {
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     final store = StoreScope.read(context);
+    if (await strictSyncBlocks(context)) return;
     await store.addExpense(
       category: _cat.text.trim(),
       amount: parsePaise(_amount.text) ?? 0,

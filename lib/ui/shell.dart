@@ -13,10 +13,11 @@ import 'items_page.dart';
 import 'kots_page.dart';
 import 'parties_page.dart';
 import 'payments_page.dart';
-import 'reports_page.dart';
+import 'reports_home.dart';
 import 'sales_page.dart';
 import 'settings_page.dart';
 import 'tables_page.dart';
+import 'theme.dart';
 
 enum Dest {
   dashboard,
@@ -85,19 +86,37 @@ class Shell extends StatelessWidget {
           // Phone bottom bar, like EZO: Dashboard / Party / Inventory / Settings.
           bottomNavigationBar: wide || dest == Dest.newBill
               ? null
-              : NavigationBar(
-                  height: 64,
-                  selectedIndex: tabIndex < 0 ? 0 : tabIndex,
-                  indicatorColor:
-                      tabIndex < 0 ? Colors.transparent : null,
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                  onDestinationSelected: (i) => currentDest.value = tabs[i],
-                  destinations: const [
-                    NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Dashboard'),
-                    NavigationDestination(icon: Icon(Icons.person_outline), label: 'Party'),
-                    NavigationDestination(icon: Icon(Icons.category_outlined), label: 'Inventory'),
-                    NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
-                  ],
+              : NavigationBarTheme(
+                  data: NavigationBarThemeData(
+                    labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
+                        fontSize: 15,
+                        color: s.contains(WidgetState.selected) && tabIndex >= 0
+                            ? Ezo.purple
+                            : Colors.grey.shade600)),
+                  ),
+                  child: NavigationBar(
+                    height: 72,
+                    backgroundColor: Colors.white,
+                    surfaceTintColor: Colors.white,
+                    indicatorColor: Colors.transparent,
+                    selectedIndex: tabIndex < 0 ? 0 : tabIndex,
+                    labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                    onDestinationSelected: (i) => currentDest.value = tabs[i],
+                    destinations: [
+                      for (final (icon, label) in const [
+                        (Icons.home_outlined, 'Dashboard'),
+                        (Icons.person_outline, 'Party'),
+                        (Icons.category_outlined, 'Inventory'),
+                        (Icons.settings_outlined, 'Settings'),
+                      ])
+                        NavigationDestination(
+                          icon: Icon(icon, size: 30, color: Colors.grey.shade600),
+                          selectedIcon: Icon(icon,
+                              size: 30, color: tabIndex >= 0 ? Ezo.purple : Colors.grey.shade600),
+                          label: label,
+                        ),
+                    ],
+                  ),
                 ),
           body: wide
               ? Row(children: [
@@ -112,13 +131,15 @@ class Shell extends StatelessWidget {
   }
 }
 
-/// Standard page frame: app bar with menu button on phones.
+/// EZO-style page frame: purple bar with back arrow, bold title,
+/// "v1.0.0 | phone | code" line, and the last-sync strip below.
 class AppPage extends StatelessWidget {
   final String title;
   final Widget body;
   final Widget? fab;
   final List<Widget>? actions;
   final Widget? bottom;
+  final bool syncStrip;
   const AppPage({
     super.key,
     required this.title,
@@ -126,26 +147,129 @@ class AppPage extends StatelessWidget {
     this.fab,
     this.actions,
     this.bottom,
+    this.syncStrip = true,
   });
 
   @override
   Widget build(BuildContext context) {
     final wide = isWide(context);
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leading: wide
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.menu),
-                onPressed: () => shellKey.currentState?.openDrawer(),
-              ),
-        title: Text(title),
+      backgroundColor: Ezo.bg,
+      appBar: EzoBar(
+        title: title,
         actions: actions,
+        onBack: Navigator.of(context).canPop()
+            ? () => Navigator.of(context).pop()
+            : wide
+                ? null
+                : () => currentDest.value = Dest.dashboard,
       ),
-      body: body,
+      body: syncStrip ? Column(children: [const SyncStrip(), Expanded(child: body)]) : body,
       floatingActionButton: fab,
       bottomNavigationBar: bottom,
+    );
+  }
+}
+
+/// Purple EZO title bar used on every inner screen.
+class EzoBar extends StatelessWidget implements PreferredSizeWidget {
+  final String title;
+  final List<Widget>? actions;
+  final VoidCallback? onBack; // null = normal back (pushed screens) or none on wide
+  const EzoBar({super.key, required this.title, this.actions, this.onBack});
+
+  @override
+  Size get preferredSize => const Size.fromHeight(72);
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final st = store.settings;
+    final canPop = Navigator.of(context).canPop();
+    return AppBar(
+      toolbarHeight: 72,
+      backgroundColor: Ezo.header,
+      foregroundColor: Colors.white,
+      automaticallyImplyLeading: false,
+      leading: onBack != null
+          ? IconButton(icon: const Icon(Icons.arrow_back, size: 28), onPressed: onBack)
+          : canPop
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back, size: 28),
+                  onPressed: () => Navigator.of(context).maybePop())
+              : null,
+      title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
+        Text(
+          ['v$appVersion', if (st.phone.isNotEmpty) st.phone, if (store.deviceCode.isNotEmpty) store.deviceCode]
+              .join(' | '),
+          style: const TextStyle(fontSize: 13, color: Colors.white70),
+        ),
+      ]),
+      actions: actions,
+    );
+  }
+}
+
+/// White strip "⬇ 20/12/26 10:22:49 AM" (last cloud sync), like EZO.
+class SyncStrip extends StatelessWidget {
+  final Widget? trailing;
+  const SyncStrip({super.key, this.trailing});
+
+  static String stamp(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(t.day)}/${two(t.month)}/${two(t.year % 100)} '
+        '${two(h)}:${two(t.minute)}:${two(t.second)} ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row(String text) => Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(8, 5, 16, 5),
+          child: Row(children: [
+            const Icon(Icons.download, size: 18, color: Colors.black54),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
+            if (trailing != null) trailing!,
+          ]),
+        );
+    final c = cloudSync;
+    if (c == null || !c.connected) return row('Saved on this device');
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final strict = StoreScope.of(context).settings.strictSync;
+        if (strict && (c.hasPending || !c.isOnline)) {
+          return Container(
+            color: Colors.red.shade600,
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+            child: Row(children: [
+              const Icon(Icons.cloud_off, size: 18, color: Colors.white),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                    c.strictBlocked
+                        ? 'No internet: new entries paused until this device reconnects'
+                        : c.hasPending
+                            ? 'Not uploaded yet: keep internet on'
+                            : 'Offline: reconnect within 2 minutes to keep billing',
+                    style: const TextStyle(fontSize: 13.5, color: Colors.white)),
+              ),
+              if (trailing != null) trailing!,
+            ]),
+          );
+        }
+        return row(c.hasPending
+            ? 'Uploading…'
+            : c.lastSynced == null
+                ? c.status
+                : stamp(c.lastSynced!));
+      },
     );
   }
 }
@@ -161,124 +285,168 @@ class SideMenu extends StatelessWidget {
 
   Widget _menu(BuildContext context, Dest dest) {
     final store = StoreScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
+    final st = store.settings;
+    final manage = store.canManage;
 
     void go(Dest d) {
       currentDest.value = d;
       if (!isWide(context)) Navigator.of(context).maybePop();
     }
 
-    Widget entry(String label, IconData icon, Dest d, {String? badge}) => ListTile(
-          dense: true,
-          leading: Icon(icon),
-          title: Text(label, style: const TextStyle(fontSize: 15)),
-          trailing: badge == null
-              ? null
-              : Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                      color: scheme.primary, borderRadius: BorderRadius.circular(10)),
-                  child: Text(badge,
-                      style: const TextStyle(color: Colors.white, fontSize: 12)),
-                ),
-          selected: dest == d,
-          selectedTileColor: scheme.primaryContainer,
-          onTap: () => go(d),
-        );
+    void push(WidgetBuilder builder) {
+      final nav = Navigator.of(context);
+      if (!isWide(context)) nav.maybePop();
+      nav.push(MaterialPageRoute(builder: builder));
+    }
 
-    Widget push(String label, IconData icon, WidgetBuilder builder) => ListTile(
-          dense: true,
-          leading: Icon(icon),
-          title: Text(label, style: const TextStyle(fontSize: 15)),
-          onTap: () {
-            final nav = Navigator.of(context);
-            if (!isWide(context)) nav.maybePop();
-            nav.push(MaterialPageRoute(builder: builder));
-          },
+    const titleStyle = TextStyle(fontSize: 19, color: Colors.black87, letterSpacing: .2);
+    Widget item(String label, IconData icon, VoidCallback onTap, {bool selected = false, Widget? trailing}) =>
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 4),
+          leading: Icon(icon, size: 30, color: Colors.black87),
+          title: Text(label, style: titleStyle),
+          trailing: trailing,
+          selected: selected,
+          selectedTileColor: Ezo.purple.withValues(alpha: .08),
+          onTap: onTap,
         );
-
+    Widget entry(String label, IconData icon, Dest d, {Widget? trailing}) =>
+        item(label, icon, () => go(d), selected: dest == d, trailing: trailing);
+    Widget group(String label, IconData icon, List<Widget> children) => Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 4),
+            leading: Icon(icon, size: 30, color: Colors.black87),
+            title: Text(label, style: titleStyle),
+            iconColor: Colors.black87,
+            collapsedIconColor: Colors.black87,
+            childrenPadding: const EdgeInsets.only(left: 52),
+            children: children,
+          ),
+        );
+    Widget sub(String label, VoidCallback onTap) => ListTile(
+          dense: true,
+          title: Text(label, style: const TextStyle(fontSize: 17)),
+          onTap: onTap,
+        );
+    const div = Divider(indent: 22, endIndent: 22, height: 24, thickness: 1.2);
     final open = store.openTables.length;
-    final manage = store.canManage;
+
     return Material(
+      color: Colors.white,
       child: ListView(
         padding: EdgeInsets.zero,
         children: [
+          // ---- purple header, like EZO
           Container(
-            color: scheme.primary,
-            padding:
-                EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 20, 16, 20),
-            child: Row(children: [
-              CircleAvatar(
-                radius: 26,
-                backgroundColor: Colors.white,
-                child: Text(
-                  store.settings.bizName.isEmpty
-                      ? '?'
-                      : store.settings.bizName[0].toUpperCase(),
-                  style: TextStyle(
-                      fontSize: 24, fontWeight: FontWeight.bold, color: scheme.primary),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(
-                    store.settings.bizName.toUpperCase(),
+            color: Ezo.header,
+            padding: EdgeInsets.fromLTRB(22, MediaQuery.paddingOf(context).top + 24, 16, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                CircleAvatar(
+                  radius: 44,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    st.bizName.isEmpty ? '?' : st.bizName[0].toUpperCase(),
                     style: const TextStyle(
-                        color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                        fontSize: 40,
+                        fontWeight: FontWeight.w700,
+                        fontStyle: FontStyle.italic,
+                        color: Color(0xFFC9A227)),
                   ),
-                  const SizedBox(height: 4),
-                  const SyncBadge(),
-                ]),
+                ),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(st.bizName.toUpperCase(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 21, fontWeight: FontWeight.w900, height: 1.25)),
+                    const SizedBox(height: 6),
+                    Text(st.address.isEmpty ? '-' : st.address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 14)),
+                  ]),
+                ),
+                if (store.isOwner)
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, color: Colors.white, size: 26),
+                    onPressed: () => go(Dest.settings),
+                  ),
+              ]),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Divider(color: Colors.white38, height: 1, thickness: 1.2),
               ),
+              Row(children: [
+                const Icon(Icons.person_outline, color: Colors.white70, size: 22),
+                const SizedBox(width: 10),
+                Text('${roleLabel(store.role)}  ',
+                    style: const TextStyle(color: Colors.white70, fontSize: 16)),
+                Expanded(
+                  child: Text(
+                    cloudSync?.user?.email ?? (st.phone.isEmpty ? '' : st.phone),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Text(
+                [
+                  'v$appVersion',
+                  if (st.phone.isNotEmpty) st.phone,
+                  if (store.deviceCode.isNotEmpty) store.deviceCode,
+                ].join(' | '),
+                style: const TextStyle(color: Colors.white60, fontSize: 13),
+              ),
+              const SizedBox(height: 6),
+              const SyncBadge(),
             ]),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: Row(children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => go(Dest.newBill),
-                  icon: const Icon(Icons.add),
-                  label: const Text('New Bill'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => go(Dest.tables),
-                  icon: const Icon(Icons.table_restaurant),
-                  label: const Text('Tables'),
-                ),
-              ),
-            ]),
-          ),
+          const SizedBox(height: 8),
           entry('1. Dashboard', Icons.home_outlined, Dest.dashboard),
-          if (manage) entry('2. Reports', Icons.insert_chart_outlined, Dest.reports),
-          const Divider(),
-          entry('3. Sale List', Icons.receipt_long_outlined, Dest.sales),
-          if (manage) entry('4. Purchase List', Icons.add_shopping_cart, Dest.purchases),
+          if (manage) entry('2. Reports', Icons.description_outlined, Dest.reports),
+          div,
+          group('3. Sale List', Icons.receipt_long_outlined, [
+            sub('Sale List', () => go(Dest.sales)),
+            sub('New Sale Invoice', () => go(Dest.newBill)),
+            sub('Tables (Dine-in)', () => go(Dest.tables)),
+          ]),
+          if (manage)
+            group('4. Purchase List', Icons.add_shopping_cart, [
+              sub('Purchase List', () => go(Dest.purchases)),
+              sub('New Purchase', () => push((_) => const BillingPage(kind: VKind.purchase))),
+            ]),
           entry('5. Estimate List', Icons.calculate_outlined, Dest.estimates),
-          entry('6. Order List', Icons.shopping_cart_outlined, Dest.orders),
-          const Divider(),
+          entry('6. Order List', Icons.add_shopping_cart_outlined, Dest.orders),
+          div,
           if (manage) entry('7. Expense List', Icons.currency_rupee, Dest.expenses),
           entry('8. Money In List', Icons.download, Dest.moneyIn),
           if (manage) entry('9. Money Out List', Icons.upload, Dest.moneyOut),
-          const Divider(),
+          div,
           entry('10. Item List', Icons.category_outlined, Dest.items),
           entry('11. Party List', Icons.person_outline, Dest.parties),
           entry('12. Kot List', Icons.print_outlined, Dest.kots),
           if (store.isOwner)
-            push('13. Staff List', Icons.support_agent, (_) =>
-                cloudSync?.connected == true ? const StaffPage() : const CloudPage()),
-          if (manage) push('14. Greetings', Icons.celebration_outlined, (_) => const GreetingsPage()),
+            item('13. Staff List', Icons.support_agent, () => push((_) =>
+                cloudSync?.connected == true ? const StaffPage() : const CloudPage())),
+          div,
+          if (manage) item('14. Greetings', Icons.mobile_screen_share_outlined, () => push((_) => const GreetingsPage())),
           if (store.isOwner)
-            push('15. Active Devices', Icons.devices_outlined, (_) => const DevicesPage()),
-          entry('Tables', Icons.table_restaurant_outlined, Dest.tables,
-              badge: open > 0 ? '$open' : null),
-          const Divider(),
-          entry('Settings', Icons.settings_outlined, Dest.settings),
-          const SizedBox(height: 24),
+            item('15. Active Devices', Icons.format_list_bulleted, () => push((_) => const DevicesPage())),
+          entry('16. Tables', Icons.table_restaurant_outlined, Dest.tables,
+              trailing: open > 0
+                  ? CircleAvatar(
+                      radius: 12,
+                      backgroundColor: Ezo.purple,
+                      child: Text('$open', style: const TextStyle(color: Colors.white, fontSize: 12)))
+                  : null),
+          entry('17. Settings', Icons.settings_outlined, Dest.settings),
+          const SizedBox(height: 32),
         ],
       ),
     );
@@ -308,4 +476,25 @@ class SyncBadge extends StatelessWidget {
       },
     );
   }
+}
+
+
+/// Strict sync guard. Returns true (and explains) when saving must wait for internet.
+Future<bool> strictSyncBlocks(BuildContext context) async {
+  final c = cloudSync;
+  if (c == null || !c.strictBlocked) return false;
+  final msg = await c.syncNow();
+  if (!c.strictBlocked) return false; // came back online
+  if (!context.mounted) return true;
+  await showDialog<void>(
+    context: context,
+    builder: (d) => AlertDialog(
+      icon: const Icon(Icons.wifi_off, color: Colors.red, size: 40),
+      title: const Text('No internet. Connect to continue'),
+      content: Text('Strict sync is on, so new entries are paused until this device is back online '
+          'and its earlier changes have uploaded. Nothing already saved is lost.\n\n$msg'),
+      actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+    ),
+  );
+  return true;
 }

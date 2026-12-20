@@ -72,6 +72,23 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   Timer? _heartbeat;
   final Set<String> _pendingCols = {};
   int _inFlight = 0;
+  DateTime _offlineSince = DateTime.now(); // when we last lost the cloud
+  DateTime? _pendingSince; // when un-uploaded changes started waiting
+  Timer? _strictTimer;
+
+  /// How long to allow work without the cloud before Strict sync blocks.
+  static const strictGrace = Duration(minutes: 2);
+
+  bool get isOnline => connected && !_fromCache;
+
+  /// Strict sync: true when new entries must wait for internet.
+  bool get strictBlocked {
+    if (!connected || !store.settings.strictSync) return false;
+    final now = DateTime.now();
+    if (_fromCache && now.difference(_offlineSince) > strictGrace) return true;
+    final p = _pendingSince;
+    return p != null && now.difference(p) > strictGrace;
+  }
 
   /// True while some changes made on this device have not reached the cloud yet.
   bool get hasPending => _inFlight > 0 || _pendingCols.isNotEmpty;
@@ -262,6 +279,7 @@ class CloudSync extends ChangeNotifier implements CloudHook {
 
   void _setSynced(bool fromCache) {
     syncing = false;
+    if (fromCache && !_fromCache) _offlineSince = DateTime.now();
     _fromCache = fromCache;
     _updateStatus();
   }
@@ -308,6 +326,16 @@ class CloudSync extends ChangeNotifier implements CloudHook {
 
   void _updateStatus() {
     if (!connected) return;
+    if (hasPending) {
+      _pendingSince ??= DateTime.now();
+    } else {
+      _pendingSince = null;
+    }
+    // Re-check after the grace period so the block/banner appears on time.
+    _strictTimer?.cancel();
+    if (store.settings.strictSync && (hasPending || _fromCache)) {
+      _strictTimer = Timer(strictGrace + const Duration(seconds: 2), notifyListeners);
+    }
     if (!hasPending && !_fromCache) lastSynced = DateTime.now();
     status = hasPending
         ? (_fromCache

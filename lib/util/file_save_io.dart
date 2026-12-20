@@ -12,7 +12,7 @@ Future<void> saveFile(Uint8List bytes, String name, String mime) async {
 }
 
 /// Lets the user pick a file and returns its bytes (null if cancelled).
-Future<Uint8List?> pickFileBytes() async {
+Future<Uint8List?> pickFileBytes({bool image = false}) async {
   final file = await FilePicker.pickFile();
   if (file == null) return null;
   return file.readAsBytes();

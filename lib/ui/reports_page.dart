@@ -11,6 +11,7 @@ import '../data/store.dart';
 import '../print/receipt.dart';
 import '../util/file_save.dart';
 import '../util/format.dart';
+import 'reports_home.dart' show ReportSyncCheck;
 import 'shell.dart';
 import 'widgets.dart';
 
@@ -116,13 +117,14 @@ class ReportData {
   }
 }
 
-class ReportsPage extends StatefulWidget {
-  const ReportsPage({super.key});
+/// 1.1 Business Report: the full summary with GST, P&L and exports.
+class BusinessReportPage extends StatefulWidget {
+  const BusinessReportPage({super.key});
   @override
-  State<ReportsPage> createState() => _ReportsPageState();
+  State<BusinessReportPage> createState() => _BusinessReportPageState();
 }
 
-class _ReportsPageState extends State<ReportsPage> {
+class _BusinessReportPageState extends State<BusinessReportPage> {
   Range _range = Range.month;
   DateTimeRange? _custom;
 
@@ -170,7 +172,7 @@ class _ReportsPageState extends State<ReportsPage> {
     final low = store.lowStockItems;
 
     return AppPage(
-      title: '2. Reports',
+      title: 'Business Report',
       actions: [
         PopupMenuButton<String>(
           icon: const Icon(Icons.download),
@@ -188,6 +190,7 @@ class _ReportsPageState extends State<ReportsPage> {
       body: MaxWidth(
         width: 1000,
         child: ListView(padding: const EdgeInsets.all(12), children: [
+          const ReportSyncCheck(),
           RangeBar(
             value: _range,
             custom: _custom,
