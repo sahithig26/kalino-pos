@@ -84,4 +84,11 @@ void main() {
     final lines = receiptLines(sale, st);
     expect(lines.any((l) => l.qr != null && l.qr!.contains('pa=kalino%40okaxis')), true);
   });
+
+  test('strict sync setting survives save and sync', () {
+    final s = Settings(strictSync: true);
+    expect(Settings.fromMap(s.toMap()).strictSync, true);
+    expect(Settings.fromMap(<String, Object?>{}).strictSync, false);
+    expect(s.copy().strictSync, true);
+  });
 }
