@@ -1,0 +1,46 @@
+# If .dart files are uploaded to the top of the repo by mistake,
+# move each one to its place inside lib/ and start a new build.
+name: Move uploaded files into lib
+
+on:
+  push:
+    branches: [main]
+    paths: ['*.dart']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Move files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          moved=0
+          for f in *.dart; do
+            t=$(find lib test -type f -name "$f" | head -1)
+            if [ -z "$t" ]; then
+              case "$f" in
+                *_test.dart) t="test/$f" ;;
+                backup.dart) t="lib/util/$f" ;;
+                *) t="lib/ui/$f" ;;
+              esac
+            fi
+            mkdir -p "$(dirname "$t")"
+            git mv -f "$f" "$t"
+            echo "Moved $f -> $t"
+            moved=1
+          done
+          if [ "$moved" = 1 ]; then
+            git config user.name "kalino-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Move uploaded files into lib/"
+            git push
+            gh workflow run build.yml --ref main
+          fi
