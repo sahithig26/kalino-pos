@@ -225,7 +225,7 @@ class _PaymentFormPageState extends State<PaymentFormPage> {
             ),
             const SizedBox(height: 12),
             Wrap(spacing: 8, children: [
-              for (final m in [PayMode.cash, PayMode.upi, PayMode.card, PayMode.cheque])
+              for (final m in [PayMode.cash, PayMode.upi])
                 ChoiceChip(
                   label: Text(m.label),
                   selected: _mode == m,

@@ -37,9 +37,17 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final today = spanFor(Range.today);
-    final todays = store.vouchers
+    final todaySales = store.vouchers
         .where((v) => v.kind == VKind.sale && v.counts && today.has(v.dateTime))
-        .fold<int>(0, (a, v) => a + v.totals.total);
+        .toList();
+    final todays = todaySales.fold<int>(0, (a, v) => a + v.totals.total);
+    final todayCash = todaySales.fold<int>(0, (a, v) => a + v.cashPart);
+    final todayUpi = todaySales.fold<int>(0, (a, v) => a + v.upiPart);
+    final todayKots = store.kots
+        .where((k) => today.has(DateTime.fromMillisecondsSinceEpoch(k.date)))
+        .toList();
+    final kotTotal = todayKots.fold<int>(
+        0, (a, k) => a + k.lines.fold<int>(0, (b, l) => b + l.amount));
     final recent = store.vouchers
         .where((v) => v.kind == VKind.sale && today.has(v.dateTime))
         .toList();
@@ -85,6 +93,30 @@ class _DashboardPageState extends State<DashboardPage> {
                   title: 'Sale (TDY)',
                   value: _hide ? '₹ ****' : '₹ ${_amt(todays)}',
                   border: Ezo.purple,
+                  onTap: () => currentDest.value = Dest.sales,
+                ),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(children: [
+              Expanded(
+                child: _TopCard(
+                  title: 'KOT Sale (TDY)',
+                  value: _hide ? '₹ ****' : '₹ ${_amt(kotTotal)}',
+                  sub: '${todayKots.length} KOTs',
+                  border: const Color(0xFFF39C12),
+                  onTap: () => currentDest.value = Dest.kots,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _TopCard(
+                  title: 'Cash (TDY)',
+                  value: _hide ? '₹ ****' : '₹ ${_amt(todayCash)}',
+                  sub: _hide ? 'UPI ****' : 'UPI ₹ ${_amt(todayUpi)}',
+                  border: Ezo.green,
                   onTap: () => currentDest.value = Dest.sales,
                 ),
               ),
@@ -367,8 +399,13 @@ class _TopCard extends StatelessWidget {
   final String value;
   final Color border;
   final VoidCallback onTap;
+  final String? sub;
   const _TopCard(
-      {required this.title, required this.value, required this.border, required this.onTap});
+      {required this.title,
+      required this.value,
+      required this.border,
+      required this.onTap,
+      this.sub});
 
   @override
   Widget build(BuildContext context) => Material(
@@ -392,6 +429,8 @@ class _TopCard extends StatelessWidget {
                     child: Text(value,
                         style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
                   ),
+                  if (sub != null)
+                    Text(sub!, style: const TextStyle(fontSize: 13, color: Colors.black54)),
                 ]),
               ),
               const Icon(Icons.chevron_right),
@@ -420,11 +459,13 @@ class EzoSaleCard extends StatelessWidget {
                 ? 'WALK-IN'
                 : v.orderType.label.toUpperCase();
     final total = v.totals.total;
-    final paid = v.cancelled || v.mode == PayMode.credit ? 0 : total;
+    final paid = v.cancelled ? 0 : v.received;
     String amt(int p) => hide ? '****' : money(p).replaceAll('.00', '').replaceFirst('₹', '₹ ');
 
-    Widget payBtn(String text, PayMode mode, {List<PayMode> also = const []}) {
-      final on = v.mode == mode || also.contains(v.mode);
+    Widget payBtn(String text, PayMode mode) {
+      final part = mode == PayMode.upi ? v.upiPart : v.cashPart;
+      final on = part > 0;
+      if (on && part < total) text = '$text ${amt(part).replaceFirst('₹ ', '')}';
       return Expanded(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -500,9 +541,8 @@ class EzoSaleCard extends StatelessWidget {
               if (v.counts) const SizedBox(height: 10),
               if (v.counts)
               Row(children: [
-                payBtn('UPI/BANK', PayMode.upi, also: const [PayMode.card]),
+                payBtn('UPI', PayMode.upi),
                 payBtn('CASH', PayMode.cash),
-                payBtn('CHEQUE', PayMode.cheque),
               ]),
             ]),
           ),

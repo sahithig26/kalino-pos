@@ -167,7 +167,15 @@ List<RLine> receiptLines(Sale sale, Settings st) {
   out.add(RLine(_lr('GRAND TOTAL', 'Rs ${_m(t.total)}', cols), bold: true));
   out.add(RLine('=' * cols));
   if (sale.kind == VKind.sale || sale.kind == VKind.purchase) {
-    out.add(RLine(_lr(sale.kind == VKind.purchase ? 'Paid by' : 'Payment', sale.mode.label, cols)));
+    final payTitle = sale.kind == VKind.purchase ? 'Paid by' : 'Payment';
+    if (sale.payLabel.length + payTitle.length + 1 <= cols) {
+      out.add(RLine(_lr(payTitle, sale.payLabel, cols)));
+    } else {
+      out.add(RLine('$payTitle:'));
+      for (final w in wrapText(sale.payLabel, cols)) {
+        out.add(RLine(w));
+      }
+    }
   }
   if (sale.gstInclusive && t.tax > 0) {
     out.add(const RLine('(Prices include GST)', center: true));

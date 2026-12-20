@@ -311,6 +311,8 @@ class AppStore extends ChangeNotifier {
     String table = '',
     String note = '',
     String refNo = '',
+    int? upiAmt,
+    int? cashAmt,
   }) async {
     final party = partyById(partyId);
     late Sale sale;
@@ -332,6 +334,8 @@ class AppStore extends ChangeNotifier {
         refNo: refNo,
         dev: editing?.dev ?? deviceCode,
         convertedTo: editing?.convertedTo,
+        upiAmt: upiAmt,
+        cashAmt: cashAmt,
       );
       await _salesStore.record(sale.id).put(txn, sale.toMap());
     });
@@ -352,7 +356,8 @@ class AppStore extends ChangeNotifier {
 
   /// One-tap change of how a bill was paid (from the dashboard).
   Future<void> setVoucherMode(Sale v, PayMode m) async {
-    if (v.mode == m) return;
+    final t = v.totals.total;
+    if ((m == PayMode.upi && v.upiPart == t) || (m == PayMode.cash && v.cashPart == t)) return;
     final nv = v.withMode(m);
     final i = vouchers.indexWhere((x) => x.id == v.id);
     if (i >= 0) vouchers[i] = nv;
@@ -449,8 +454,11 @@ class AppStore extends ChangeNotifier {
       .toList();
 
   // ================================================================ Tables & KOT
-  List<String> get tableNames =>
-      [for (var i = 1; i <= settings.tables; i++) '$i'];
+  /// Numbered tables, then any held bills ("Hold 1"…) still open.
+  List<String> get tableNames {
+    final n = [for (var i = 1; i <= settings.tables; i++) '$i'];
+    return [...n, ...openTables.map((t) => t.table).where((x) => !n.contains(x))];
+  }
 
   TableOrder? tableOrder(String table) {
     for (final t in openTables) {

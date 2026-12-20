@@ -152,7 +152,7 @@ class ReportsPage extends StatelessWidget {
     for (final v in s.vouchers.where((v) => v.counts && sp.has(v.dateTime))) {
       if (v.kind != VKind.sale && v.kind != VKind.purchase) continue;
       final amt = v.totals.total;
-      rows.add((v.date, [_dt(v.dateTime), '${v.kind.label} ${voucherNo(v, s.settings)}', v.partyName.isEmpty ? 'Walk-in' : v.partyName, v.mode.label, _m(amt)], v.kind == VKind.sale ? amt : -amt));
+      rows.add((v.date, [_dt(v.dateTime), '${v.kind.label} ${voucherNo(v, s.settings)}', v.partyName.isEmpty ? 'Walk-in' : v.partyName, v.payLabel, _m(amt)], v.kind == VKind.sale ? amt : -amt));
     }
     for (final p in s.payments.where((p) => sp.has(p.dateTime))) {
       final inn = p.dir == PayDir.moneyIn;
@@ -175,7 +175,7 @@ class ReportsPage extends StatelessWidget {
         ['No', 'Date', 'Party', 'Mode', 'Amount'],
         [
           for (final v in l)
-            [voucherNo(v, s.settings), _dt(v.dateTime), v.partyName.isEmpty ? 'Walk-in' : v.partyName, v.mode.label, _m(v.totals.total)]
+            [voucherNo(v, s.settings), _dt(v.dateTime), v.partyName.isEmpty ? 'Walk-in' : v.partyName, v.payLabel, _m(v.totals.total)]
         ],
         total: ['Total (${l.length})', '', '', '', _m(l.fold(0, (a, v) => a + v.totals.total))],
       );
@@ -332,31 +332,24 @@ class ReportsPage extends StatelessWidget {
       );
 
   static ReportTable _cutOff(AppStore s, DateSpan sp) {
-    final m = <DateTime, Map<PayMode, int>>{};
-    final bills = <DateTime, int>{};
+    final m = <DateTime, List<int>>{}; // [bills, cash, upi, due, total]
     for (final v in _sales(s, sp)) {
-      final d = startOfDay(v.dateTime);
-      final e = m.putIfAbsent(d, () => {});
-      e[v.mode] = (e[v.mode] ?? 0) + v.totals.total;
-      bills[d] = (bills[d] ?? 0) + 1;
+      final e = m.putIfAbsent(startOfDay(v.dateTime), () => [0, 0, 0, 0, 0]);
+      e[0]++;
+      e[1] += v.cashPart;
+      e[2] += v.upiPart;
+      e[3] += v.due;
+      e[4] += v.totals.total;
     }
     final days = m.keys.toList()..sort((a, b) => b.compareTo(a));
-    int sum(DateTime d) => m[d]!.values.fold(0, (a, x) => a + x);
+    int col(int i) => m.values.fold(0, (a, e) => a + e[i]);
     return ReportTable(
-      ['Date', 'Bills', 'Cash', 'UPI', 'Card', 'Credit', 'Total'],
+      ['Date', 'Bills', 'Cash', 'UPI', 'Due', 'Total'],
       [
         for (final d in days)
-          [
-            fmtDate(d),
-            '${bills[d]}',
-            _m(m[d]![PayMode.cash] ?? 0),
-            _m(m[d]![PayMode.upi] ?? 0),
-            _m(m[d]![PayMode.card] ?? 0),
-            _m(m[d]![PayMode.credit] ?? 0),
-            _m(sum(d)),
-          ]
+          [fmtDate(d), '${m[d]![0]}', _m(m[d]![1]), _m(m[d]![2]), _m(m[d]![3]), _m(m[d]![4])]
       ],
-      total: ['Total', '${bills.values.fold(0, (a, x) => a + x)}', '', '', '', '', _m(days.fold(0, (a, d) => a + sum(d)))],
+      total: ['Total', '${col(0)}', _m(col(1)), _m(col(2)), _m(col(3)), _m(col(4))],
     );
   }
 

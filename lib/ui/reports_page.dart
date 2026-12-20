@@ -53,18 +53,16 @@ class ReportData {
   int get outTotal => moneyOut.fold(0, (a, p) => a + p.amount);
   int get profit => salesTaxable - purchaseTaxable - expenseTotal;
 
-  Map<PayMode, int> get byMode {
-    final m = <PayMode, int>{};
-    for (final v in sales) {
-      m[v.mode] = (m[v.mode] ?? 0) + v.totals.total;
-    }
-    return m;
-  }
+  /// Sales money by how it was paid: Cash, UPI, Due (unpaid).
+  Map<String, int> get byMode => {
+        'Cash': sales.fold(0, (a, v) => a + v.cashPart),
+        'UPI': sales.fold(0, (a, v) => a + v.upiPart),
+        'Due (not paid)': sales.fold(0, (a, v) => a + v.due),
+      };
 
   /// Cash actually in hand: cash sales + cash money-in - cash purchases - cash expenses - cash money-out.
   int get cashFlow {
-    int c(Iterable<Sale> l) =>
-        l.where((v) => v.mode == PayMode.cash).fold(0, (a, v) => a + v.totals.total);
+    int c(Iterable<Sale> l) => l.fold(0, (a, v) => a + v.cashPart);
     int p(Iterable<Payment> l) =>
         l.where((x) => x.mode == PayMode.cash).fold(0, (a, x) => a + x.amount);
     final e = expenses.where((x) => x.mode == PayMode.cash).fold(0, (a, x) => a + x.amount);
@@ -245,8 +243,7 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
             row('Average bill',
                 r.sales.isEmpty ? '-' : money(r.salesTotal ~/ r.sales.length)),
             const Divider(),
-            for (final m in PayMode.values)
-              row(m.label, money(r.byMode[m] ?? 0)),
+            for (final e in r.byMode.entries) row(e.key, money(e.value)),
           ]),
           section('Profit & loss (approx.)', [
             row('Sales (taxable value)', money(r.salesTaxable)),
@@ -331,7 +328,7 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
             for (final v in store.vouchers.where((v) => v.kind == VKind.sale && r.span.has(v.dateTime)))
               [
                 voucherNo(v, st), fmtDate(v.dateTime), fmtTime(v.dateTime), v.partyName,
-                v.orderType.label, v.table, v.mode.label, _r(v.totals.gross), _r(v.totals.discount),
+                v.orderType.label, v.table, v.payLabel, _r(v.totals.gross), _r(v.totals.discount),
                 _r(v.totals.taxable), _r(v.totals.cgst), _r(v.totals.sgst), _r(v.totals.roundOff),
                 _r(v.totals.total), v.cancelled ? 'Cancelled' : 'OK',
               ],
@@ -416,7 +413,7 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
         ]),
         h('Payment modes'),
         table(['Mode', 'Sales'], [
-          for (final md in PayMode.values) [md.label, m(r.byMode[md] ?? 0)],
+          for (final e in r.byMode.entries) [e.key, m(e.value)],
         ]),
         h('GST on sales'),
         table(['Rate', 'Taxable', 'CGST', 'SGST'], [

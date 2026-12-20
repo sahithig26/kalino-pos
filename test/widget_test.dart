@@ -91,4 +91,26 @@ void main() {
     expect(Settings.fromMap(<String, Object?>{}).strictSync, false);
     expect(s.copy().strictSync, true);
   });
+
+  test('UPI + cash split and due', () {
+    final line = SaleLine(itemId: 'a', name: 'Biryani', qty: 1, price: 50000, gst: 0);
+    Sale bill({int? upi, int? cash, PayMode mode = PayMode.upi}) => Sale(
+        id: 'x', no: 1, date: 0, lines: [line], gstInclusive: true,
+        mode: mode, upiAmt: upi, cashAmt: cash);
+    final split = bill(upi: 30000, cash: 20000);
+    expect(split.totals.total, 50000);
+    expect(split.upiPart, 30000);
+    expect(split.cashPart, 20000);
+    expect(split.due, 0);
+    expect(split.payLabel, 'UPI 300 + Cash 200');
+    final part = bill(upi: 10000, cash: 0, mode: PayMode.upi);
+    expect(part.due, 40000);
+    // Older bills (no split saved) are fully paid in their mode.
+    expect(bill(mode: PayMode.cash).cashPart, 50000);
+    expect(bill(mode: PayMode.credit).due, 50000);
+    // One-tap change on the dashboard.
+    final toCash = split.withMode(PayMode.cash);
+    expect(toCash.cashPart, 50000);
+    expect(toCash.upiPart, 0);
+  });
 }

@@ -322,6 +322,10 @@ class Sale {
   final String dev; // device code, keeps bill numbers unique across devices
   bool cancelled;
   String? convertedTo; // estimate/order -> sale id
+  /// Money received, split by mode (paise). Null on older bills,
+  /// where the whole bill was paid in [mode].
+  final int? upiAmt;
+  final int? cashAmt;
 
   late final Totals totals = computeTotals(lines, gstInclusive, discount);
 
@@ -343,19 +347,55 @@ class Sale {
     this.dev = '',
     this.cancelled = false,
     this.convertedTo,
+    this.upiAmt,
+    this.cashAmt,
   });
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
 
-  /// Same bill with a different payment mode.
-  Sale withMode(PayMode m) => Sale.fromMap({...toMap(), 'mode': m.name});
+  /// Received by UPI (older card/bank bills count here).
+  int get upiPart =>
+      upiAmt ?? (mode == PayMode.upi || mode == PayMode.card ? totals.total : 0);
+
+  /// Received in cash (older cheque bills count here).
+  int get cashPart =>
+      cashAmt ?? (mode == PayMode.cash || mode == PayMode.cheque ? totals.total : 0);
+
+  int get received => upiPart + cashPart;
+
+  /// e.g. "UPI 300 + Cash 200", "Cash", "Due 500".
+  String get payLabel {
+    final parts = <String>[];
+    final t = totals.total;
+    String r(int p) => (p / 100).toStringAsFixed(p % 100 == 0 ? 0 : 2);
+    if (upiPart > 0) parts.add(upiPart == t ? 'UPI' : 'UPI ${r(upiPart)}');
+    if (cashPart > 0) parts.add(cashPart == t ? 'Cash' : 'Cash ${r(cashPart)}');
+    final d = t - received;
+    if (d > 0) parts.add(parts.isEmpty ? 'Due' : 'Due ${r(d)}');
+    return parts.isEmpty ? 'Paid' : parts.join(' + ');
+  }
+
+  /// Same bill, fully paid in one mode (or fully due for credit).
+  Sale withMode(PayMode m) {
+    final t = totals.total;
+    return Sale.fromMap({
+      ...toMap(),
+      'mode': m.name,
+      'upiAmt': m == PayMode.upi ? t : 0,
+      'cashAmt': m == PayMode.cash ? t : 0,
+    });
+  }
 
   /// Counts towards money/stock (estimates and orders don't).
   bool get counts =>
       !cancelled && (kind == VKind.sale || kind == VKind.purchase);
 
   /// Unpaid amount (credit bills).
-  int get due => counts && mode == PayMode.credit ? totals.total : 0;
+  int get due {
+    if (!counts) return 0;
+    final d = totals.total - received;
+    return d > 0 ? d : 0;
+  }
 
   Map<String, Object?> toMap() => {
         'id': id,
@@ -375,6 +415,8 @@ class Sale {
         'dev': dev,
         'cancelled': cancelled,
         'convertedTo': convertedTo,
+        if (upiAmt != null) 'upiAmt': upiAmt,
+        if (cashAmt != null) 'cashAmt': cashAmt,
       };
 
   factory Sale.fromMap(Map<String, Object?> m) => Sale(
@@ -396,6 +438,8 @@ class Sale {
         dev: _s(m['dev']),
         cancelled: _b(m['cancelled']),
         convertedTo: m['convertedTo'] as String?,
+        upiAmt: m['upiAmt'] == null ? null : _i(m['upiAmt']),
+        cashAmt: m['cashAmt'] == null ? null : _i(m['cashAmt']),
       );
 }
 

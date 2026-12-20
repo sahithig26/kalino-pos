@@ -32,12 +32,11 @@ class PartyDetailPage extends StatelessWidget {
     final entries = <_Entry>[];
     for (final v in store.vouchers) {
       if (v.partyId != partyId || !v.counts) continue;
-      final credit = v.mode == PayMode.credit;
       final sign = v.kind == VKind.purchase ? -1 : 1;
       entries.add(_Entry(
         v.dateTime,
-        '${v.kind.label} #${v.no}  (${v.mode.label})',
-        credit ? sign * v.totals.total : 0,
+        '${v.kind.label} #${v.no}  (${v.payLabel})',
+        sign * v.due,
         voucher: v,
       ));
     }

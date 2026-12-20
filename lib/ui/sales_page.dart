@@ -386,7 +386,7 @@ class SaleTile extends StatelessWidget {
       title: Text('#${voucherNo(sale, st)}  •  $who',
           style: TextStyle(decoration: sale.cancelled ? TextDecoration.lineThrough : null)),
       subtitle: Text(
-          '${fmtDateTime(sale.dateTime)}  •  $type${sale.kind == VKind.sale || sale.kind == VKind.purchase ? '  •  ${sale.mode.label}' : ''}'),
+          '${fmtDateTime(sale.dateTime)}  •  $type${sale.kind == VKind.sale || sale.kind == VKind.purchase ? '  •  ${sale.payLabel}' : ''}'),
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
