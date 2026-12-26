@@ -32,6 +32,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
   late String _category = widget.party?.category ?? '';
   late bool _fav = widget.party?.favourite ?? false;
   late bool _table = (widget.party?.category ?? '') == 'Tables';
+  late bool _online = widget.party?.online ?? false;
 
   @override
   void dispose() {
@@ -55,6 +56,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
       address: _address.text.trim(),
       category: _table ? 'Tables' : _category,
       favourite: _fav || _table,
+      online: _online && _type == PartyType.customer,
     );
     await store.saveParty(p);
     if (mounted) Navigator.of(context).pop(p);
@@ -150,6 +152,19 @@ class _PartyFormPageState extends State<PartyFormPage> {
                   }
                 },
               ),
+              if (_type == PartyType.customer) ...[
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _online,
+                  activeColor: Ezo.purple,
+                  title: const Text('Online order app (Swiggy, Zomato…)'),
+                  subtitle: const Text(
+                      'Bills are counted in sales but not added to counter cash/UPI. '
+                      'The app\'s pending amount shows as their balance.'),
+                  onChanged: (v) => setState(() => _online = v ?? false),
+                ),
+              ],
               const SizedBox(height: 18),
               TextFormField(
                 controller: _address,

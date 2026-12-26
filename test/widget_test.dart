@@ -113,4 +113,19 @@ void main() {
     expect(toCash.cashPart, 50000);
     expect(toCash.upiPart, 0);
   });
+
+  test('new fields survive save and sync', () {
+    final item = Item(id: 'b', name: 'Family Biryani', price: 60000, biryaniCount: 4);
+    expect(Item.fromMap(item.toMap()).biryaniCount, 4);
+    expect(Item.fromMap({'id': 'x', 'name': 'Coke'}).biryaniCount, 0);
+    final swiggy = Party(id: 'p', name: 'Swiggy', online: true);
+    expect(Party.fromMap(swiggy.toMap()).online, true);
+    final kot = Kot(id: 'k', no: 1, date: 0, label: 'Table 1', lines: const [], doneAt: 5);
+    expect(Kot.fromMap(kot.toMap()).done, true);
+    final s = Settings(tableOrder: ['3', '1'], biryaniIn: {'2026-12-26': 60});
+    final back = Settings.fromMap(s.toMap());
+    expect(back.tableOrder, ['3', '1']);
+    expect(back.biryaniIn['2026-12-26'], 60);
+    expect(s.copy().biryaniIn['2026-12-26'], 60);
+  });
 }

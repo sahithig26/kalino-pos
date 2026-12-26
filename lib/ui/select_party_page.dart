@@ -54,10 +54,13 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
             (q.isEmpty || p.name.toLowerCase().contains(q) || p.phone.contains(q)))
         .toList();
     final groups = <String, List<Party>>{};
-    for (final p in all.where((p) => p.favourite)) {
+    for (final p in all.where((p) => p.online)) {
+      groups.putIfAbsent('ONLINE ORDERS', () => []).add(p);
+    }
+    for (final p in all.where((p) => p.favourite && !p.online)) {
       groups.putIfAbsent('FAVOURITE PARTIES', () => []).add(p);
     }
-    for (final p in all.where((p) => !p.favourite)) {
+    for (final p in all.where((p) => !p.favourite && !p.online)) {
       groups.putIfAbsent(p.category.isEmpty ? 'NO CATEGORY' : p.category.toUpperCase(), () => []).add(p);
     }
 
@@ -131,16 +134,6 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
           onChanged: (i) => setState(() => _type = i == 0 ? PartyType.customer : PartyType.supplier),
         ),
         const SizedBox(height: 6),
-        Material(
-          color: Colors.white,
-          child: ListTile(
-            leading: const Icon(Icons.person_off_outlined),
-            title: Text(widget.kind == VKind.purchase ? 'No supplier' : 'Walk-in customer (no party)',
-                style: const TextStyle(fontSize: 17)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _pick(null),
-          ),
-        ),
         for (final g in groups.entries) ...[
           Container(
             margin: const EdgeInsets.only(top: 6),

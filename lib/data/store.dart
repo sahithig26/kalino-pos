@@ -457,7 +457,66 @@ class AppStore extends ChangeNotifier {
   /// Numbered tables, then any held bills ("Hold 1"…) still open.
   List<String> get tableNames {
     final n = [for (var i = 1; i <= settings.tables; i++) '$i'];
-    return [...n, ...openTables.map((t) => t.table).where((x) => !n.contains(x))];
+    final all = [...n, ...openTables.map((t) => t.table).where((x) => !n.contains(x))];
+    // Custom order (Arrange) first, then anything new.
+    final order = settings.tableOrder.where(all.contains).toList();
+    return [...order, ...all.where((x) => !order.contains(x))];
+  }
+
+  Future<void> setTableOrder(List<String> names) async {
+    final s = settings.copy()..tableOrder = names;
+    await saveSettings(s);
+  }
+
+  /// Shift: move a whole order to an empty table.
+  Future<bool> shiftTable(TableOrder t, String to) async {
+    if (tableOrder(to) != null || to == t.table) return false;
+    final moved = TableOrder(
+      id: newId(),
+      table: to,
+      startedAt: t.startedAt,
+      lines: t.lines.map((l) => l.copy()).toList(),
+      sent: Map.of(t.sent),
+      partyId: t.partyId,
+      note: t.note,
+    );
+    await saveTable(moved);
+    await closeTable(t);
+    return true;
+  }
+
+  /// Split: move [qty] of some items to another table (empty or running).
+  Future<void> splitTable(TableOrder t, Map<String, int> qty, String to) async {
+    final dest = startTable(to);
+    for (final e in qty.entries) {
+      if (e.value <= 0) continue;
+      final i = t.lines.indexWhere((l) => l.itemId == e.key);
+      if (i < 0) continue;
+      final src = t.lines[i];
+      final n = e.value.clamp(0, src.qty);
+      // Items already sent to the kitchen stay "sent" on the new table.
+      final sentHere = (t.sent[e.key] ?? 0).clamp(0, src.qty);
+      final sentMoved = n - (src.qty - sentHere) > 0 ? n - (src.qty - sentHere) : 0;
+      src.qty -= n;
+      if (src.qty == 0) t.lines.removeAt(i);
+      if (sentMoved > 0) {
+        t.sent[e.key] = sentHere - sentMoved;
+        dest.sent[e.key] = (dest.sent[e.key] ?? 0) + sentMoved;
+      }
+      final d = dest.lines.indexWhere((l) => l.itemId == e.key);
+      if (d >= 0) {
+        dest.lines[d].qty += n;
+      } else {
+        dest.lines.add(src.copy()..qty = n);
+      }
+    }
+    t.sent.removeWhere((k, v) => v <= 0);
+    await saveTable(dest);
+    if (t.lines.isEmpty) {
+      await closeTable(t);
+    } else {
+      await saveTable(t);
+    }
   }
 
   TableOrder? tableOrder(String table) {
@@ -516,6 +575,45 @@ class AppStore extends ChangeNotifier {
     kots.insert(0, kot);
     notifyListeners();
     return kot;
+  }
+
+  /// Kitchen tapped DONE (or Undo with [done] false).
+  Future<void> setKotDone(Kot k, bool done) async {
+    k.doneAt = done ? DateTime.now().millisecondsSinceEpoch : 0;
+    await _kotsStore.record(k.id).put(_db, k.toMap());
+    _push('kots', k.id, k.toMap());
+    notifyListeners();
+  }
+
+  // ================================================================ Biryani count
+  static String dayKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  int biryaniIn(DateTime day) => settings.biryaniIn[dayKey(day)] ?? 0;
+
+  /// Biryanis sold in [from]..[to] using each item's biryani count.
+  int biryaniOut(DateTime from, DateTime to) {
+    var n = 0;
+    for (final v in vouchers) {
+      if (v.kind != VKind.sale || !v.counts) continue;
+      final t = v.dateTime;
+      if (t.isBefore(from) || !t.isBefore(to)) continue;
+      for (final l in v.lines) {
+        n += l.qty * (itemById(l.itemId)?.biryaniCount ?? 0);
+      }
+    }
+    return n;
+  }
+
+  Future<void> setBiryaniIn(DateTime day, int count) async {
+    final s = settings.copy();
+    s.biryaniIn[dayKey(day)] = count < 0 ? 0 : count;
+    // Keep the last ~60 days only.
+    final keys = s.biryaniIn.keys.toList()..sort();
+    while (keys.length > 60) {
+      s.biryaniIn.remove(keys.removeAt(0));
+    }
+    await saveSettings(s);
   }
 
   /// Sends new items of a table to the kitchen.
@@ -644,6 +742,7 @@ class AppStore extends ChangeNotifier {
   Future<void> setFlag(String key, Object? value) async {
     _flags[key] = value;
     await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
+    notifyListeners();
   }
 
   // ================================================================ Cloud

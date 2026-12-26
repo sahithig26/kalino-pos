@@ -32,6 +32,14 @@ class PosApp extends StatelessWidget {
     return MaterialApp(
       title: 'Kalino POS',
       debugShowCheckedModeBanner: false,
+      // All text about 12% smaller than the phone's setting, so more fits on screen.
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(1) * 0.88)),
+          child: child!,
+        );
+      },
       theme: ThemeData(
         colorScheme: scheme,
         useMaterial3: true,
@@ -43,6 +51,7 @@ class PosApp extends StatelessWidget {
           border: OutlineInputBorder(),
           isDense: true,
         ),
+        visualDensity: VisualDensity.compact,
       ),
       home: startError == null
           ? const Shell()

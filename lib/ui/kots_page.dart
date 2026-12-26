@@ -26,6 +26,19 @@ class _KotsPageState extends State<KotsPage> {
     final list = store.kots.where((k) => span.has(k.dateTime)).toList();
     return AppPage(
       title: '12. Kot List',
+      actions: [
+        IconButton(
+          tooltip: 'Kitchen screen (KOT mode)',
+          icon: const Icon(Icons.soup_kitchen_outlined, size: 28),
+          onPressed: () async {
+            if (await confirm(context, 'Turn on KOT mode?',
+                'This phone becomes the kitchen screen. Exit any time from its top bar.',
+                yes: 'Turn on')) {
+              await store.setFlag('kotMode', true);
+            }
+          },
+        ),
+      ],
       body: MaxWidth(
         child: Column(children: [
           RangeBar(

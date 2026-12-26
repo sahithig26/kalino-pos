@@ -237,13 +237,6 @@ class _SettingsPageState extends State<SettingsPage> {
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'Number of tables'),
           ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Print KOT with quick bills'),
-            subtitle: const Text('Also sends a kitchen ticket when you save & print a New Bill'),
-            value: _s.kotWithQuickBill,
-            onChanged: (v) => setState(() => _s.kotWithQuickBill = v),
-          ),
           if (store.isOwner)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -256,6 +249,16 @@ class _SettingsPageState extends State<SettingsPage> {
               onChanged: (v) => setState(() => _s.strictSync = v),
             ),
           ],
+          const _Head('Kitchen'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('KOT mode on this phone'),
+            subtitle: const Text(
+                'Turns this phone into the kitchen screen: new KOTs from other phones appear as '
+                'slips with a beep. Tap DONE when food is ready. Works for owner and staff.'),
+            value: store.flag('kotMode') == true,
+            onChanged: (v) => store.setFlag('kotMode', v),
+          ),
           const _Head('Printer'),
           const Text('Paper size'),
           const SizedBox(height: 6),

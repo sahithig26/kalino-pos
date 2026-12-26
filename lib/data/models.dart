@@ -30,6 +30,7 @@ class Item {
   String barcode;
   String image; // small JPEG as base64 ('' = none)
   bool favourite;
+  int biryaniCount; // biryanis per unit sold (Single 1, Family 4); 0 = not biryani
 
   Item({
     required this.id,
@@ -47,12 +48,14 @@ class Item {
     this.barcode = '',
     this.image = '',
     this.favourite = false,
+    this.biryaniCount = 0,
   });
 
   Map<String, Object?> toMap() => {
         'id': id,
         'name': name,
         'category': category,
+        'biryaniCount': biryaniCount,
         'price': price,
         'cost': cost,
         'gst': gst,
@@ -83,6 +86,7 @@ class Item {
         barcode: _s(m['barcode']),
         image: _s(m['image']),
         favourite: _b(m['favourite']),
+        biryaniCount: _i(m['biryaniCount']),
       );
 }
 
@@ -100,6 +104,7 @@ class Party {
   String address;
   String category; // groups parties on Select Party, e.g. "Tables"
   bool favourite; // shown first under FAVOURITE PARTIES
+  bool online; // Swiggy/Zomato: billed but not counter cash/UPI (paid later)
 
   Party({
     required this.id,
@@ -111,12 +116,14 @@ class Party {
     this.address = '',
     this.category = '',
     this.favourite = false,
+    this.online = false,
   });
 
   Map<String, Object?> toMap() => {
         'id': id,
         'name': name,
         'phone': phone,
+        'online': online,
         'category': category,
         'favourite': favourite,
         'type': type.name,
@@ -135,6 +142,7 @@ class Party {
         address: _s(m['address']),
         category: _s(m['category']),
         favourite: _b(m['favourite']),
+        online: _b(m['online']),
       );
 }
 
@@ -681,6 +689,7 @@ class Kot {
   final String label; // "Table 4", "Takeaway", "Bill 12"
   final List<SaleLine> lines;
   final String note;
+  int doneAt; // 0 = still cooking; else when the kitchen tapped DONE
 
   Kot({
     required this.id,
@@ -689,7 +698,10 @@ class Kot {
     required this.label,
     required this.lines,
     this.note = '',
+    this.doneAt = 0,
   });
+
+  bool get done => doneAt > 0;
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
 
@@ -700,6 +712,7 @@ class Kot {
         'label': label,
         'lines': lines.map((l) => l.toMap()).toList(),
         'note': note,
+        'doneAt': doneAt,
       };
 
   factory Kot.fromMap(Map<String, Object?> m) => Kot(
@@ -709,6 +722,7 @@ class Kot {
         label: _s(m['label']),
         lines: _lines(m['lines']),
         note: _s(m['note']),
+        doneAt: _i(m['doneAt']),
       );
 }
 
@@ -734,6 +748,8 @@ class Settings {
   bool strictSync; // block new entries when offline > 2 min
   List<String> itemCats; // categories created before any item uses them
   List<String> partyCats;
+  List<String> tableOrder; // custom order of table boxes
+  Map<String, int> biryaniIn; // 'yyyy-mm-dd' -> biryanis made that day
 
   Settings({
     this.bizName = 'Kalino Biryani House',
@@ -755,8 +771,12 @@ class Settings {
     this.strictSync = false,
     List<String>? itemCats,
     List<String>? partyCats,
+    List<String>? tableOrder,
+    Map<String, int>? biryaniIn,
   })  : itemCats = itemCats ?? [],
-        partyCats = partyCats ?? [];
+        partyCats = partyCats ?? [],
+        tableOrder = tableOrder ?? [],
+        biryaniIn = biryaniIn ?? {};
 
   Map<String, Object?> toMap() => {
         'bizName': bizName,
@@ -778,6 +798,8 @@ class Settings {
         'strictSync': strictSync,
         'itemCats': itemCats,
         'partyCats': partyCats,
+        'tableOrder': tableOrder,
+        'biryaniIn': biryaniIn,
       };
 
   factory Settings.fromMap(Map<String, Object?> m) => Settings(
@@ -800,6 +822,10 @@ class Settings {
         strictSync: _b(m['strictSync']),
         itemCats: ((m['itemCats'] as List?) ?? const []).map((e) => '$e').toList(),
         partyCats: ((m['partyCats'] as List?) ?? const []).map((e) => '$e').toList(),
+        tableOrder: ((m['tableOrder'] as List?) ?? const []).map((e) => '$e').toList(),
+        biryaniIn: {
+          for (final e in ((m['biryaniIn'] as Map?) ?? const {}).entries) '${e.key}': _i(e.value)
+        },
       );
 
   Settings copy() => Settings.fromMap(toMap());

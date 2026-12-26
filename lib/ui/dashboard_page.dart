@@ -14,6 +14,7 @@ import 'expenses_page.dart';
 import 'items_page.dart';
 import 'party_form.dart';
 import 'payments_page.dart';
+import 'reports_home.dart' show ReportsPage, SimpleReportPage;
 import 'sales_page.dart';
 import 'select_party_page.dart';
 import 'shell.dart';
@@ -48,6 +49,15 @@ class _DashboardPageState extends State<DashboardPage> {
         .toList();
     final kotTotal = todayKots.fold<int>(
         0, (a, k) => a + k.lines.fold<int>(0, (b, l) => b + l.amount));
+    bool isOnline(Sale v) => v.partyId != null && store.partyById(v.partyId)?.online == true;
+    final todayOnline =
+        todaySales.where(isOnline).fold<int>(0, (a, v) => a + v.totals.total);
+    final todayDiscount = todaySales.fold<int>(0, (a, v) => a + v.totals.discount);
+    final discountBills = todaySales.where((v) => v.totals.discount > 0).length;
+    final itemQty = todaySales.fold<int>(0, (a, v) => a + v.lines.fold<int>(0, (b, l) => b + l.qty));
+    final dayStart = startOfDay(DateTime.now());
+    final biryaniIn = store.biryaniIn(dayStart);
+    final biryaniOut = store.biryaniOut(dayStart, dayStart.add(const Duration(days: 1)));
     final recent = store.vouchers
         .where((v) => v.kind == VKind.sale && today.has(v.dateTime))
         .toList();
@@ -75,52 +85,68 @@ class _DashboardPageState extends State<DashboardPage> {
               final err = await takeBackup(store);
               if (context.mounted) toast(context, err ?? 'Backup saved');
             }),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-            child: Row(children: [
-              if (store.canManage)
-                Expanded(
-                  child: _TopCard(
+          SizedBox(
+            height: 118,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              children: [
+                if (store.canManage)
+                  _TopCard(
                     title: 'Reports',
                     value: 'Check Reports',
                     border: Ezo.cyan,
                     onTap: () => currentDest.value = Dest.reports,
                   ),
-                ),
-              if (store.canManage) const SizedBox(width: 12),
-              Expanded(
-                child: _TopCard(
-                  title: 'Sale (TDY)',
+                _TopCard(
+                  title: 'Sale Today',
                   value: _hide ? '₹ ****' : '₹ ${_amt(todays)}',
+                  sub: _hide
+                      ? 'Cash **** · UPI ****'
+                      : 'Cash ${_amt(todayCash)} · UPI ${_amt(todayUpi)}'
+                          '${todayOnline > 0 ? '\nOnline ${_amt(todayOnline)}' : ''}',
                   border: Ezo.purple,
+                  width: 190,
                   onTap: () => currentDest.value = Dest.sales,
                 ),
-              ),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Row(children: [
-              Expanded(
-                child: _TopCard(
-                  title: 'KOT Sale (TDY)',
+                _TopCard(
+                  title: 'KOT List Sale',
                   value: _hide ? '₹ ****' : '₹ ${_amt(kotTotal)}',
-                  sub: '${todayKots.length} KOTs',
+                  sub: '${todayKots.length} KOTs today',
                   border: const Color(0xFFF39C12),
                   onTap: () => currentDest.value = Dest.kots,
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _TopCard(
-                  title: 'Cash (TDY)',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(todayCash)}',
-                  sub: _hide ? 'UPI ****' : 'UPI ₹ ${_amt(todayUpi)}',
-                  border: Ezo.green,
-                  onTap: () => currentDest.value = Dest.sales,
+                _TopCard(
+                  title: 'Biryanis Out/In',
+                  value: '$biryaniOut/$biryaniIn',
+                  sub: biryaniIn == 0
+                      ? 'Tap to enter made today'
+                      : biryaniIn - biryaniOut >= 0
+                          ? '${biryaniIn - biryaniOut} left'
+                          : '${biryaniOut - biryaniIn} over',
+                  border: const Color(0xFFE53935),
+                  onTap: () => _biryaniIn(context, store),
                 ),
-              ),
-            ]),
+                _TopCard(
+                  title: 'Item Wise Sale',
+                  value: '$itemQty items',
+                  sub: 'Today · tap for calendar',
+                  border: Ezo.green,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const SimpleReportPage(
+                          title: 'Item Wise Sale', builder: ReportsPage.itemSaleReport))),
+                ),
+                _TopCard(
+                  title: 'Discount Today',
+                  value: _hide ? '₹ ****' : '₹ ${_amt(todayDiscount)}',
+                  sub: '$discountBills bills',
+                  border: Colors.deepOrange,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const SimpleReportPage(
+                          title: 'Discount Report', builder: ReportsPage.discountReport))),
+                ),
+              ],
+            ),
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 22, 16, 10),
@@ -226,6 +252,50 @@ class _DashboardPageState extends State<DashboardPage> {
 
   String _amt(int paise) => money(paise, symbol: false).replaceAll('.00', '');
 
+  /// Enter how many biryanis were made today (or add more later).
+  Future<void> _biryaniIn(BuildContext context, AppStore store) async {
+    final day = startOfDay(DateTime.now());
+    final cur = store.biryaniIn(day);
+    final c = TextEditingController();
+    final r = await showDialog<int>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Biryanis made today'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('Now: $cur made  •  ${store.biryaniOut(day, day.add(const Duration(days: 1)))} sold',
+              style: const TextStyle(fontSize: 14)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: c,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: ezoField('How many more made?'),
+          ),
+          const SizedBox(height: 6),
+          const Text('Sold count uses each item\'s "Biryani count" (Single 1, Family 4…). '
+              'Set it in Inventory → item.',
+              style: TextStyle(fontSize: 12, color: Colors.black54)),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, -1),
+            child: const Text('Set exact total'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, int.tryParse(c.text.trim()) ?? 0),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    final n = int.tryParse(c.text.trim()) ?? 0;
+    c.dispose();
+    if (r == null) return;
+    // "Set exact total" replaces the number; "Add" adds to it.
+    await store.setBiryaniIn(day, r == -1 ? n : cur + r);
+  }
+
   Widget _notice(IconData icon, String text, VoidCallback onTap) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
         child: Material(
@@ -316,7 +386,7 @@ class EzoAppBar extends StatelessWidget implements PreferredSizeWidget {
   const EzoAppBar({super.key, required this.store});
 
   @override
-  Size get preferredSize => const Size.fromHeight(78);
+  Size get preferredSize => const Size.fromHeight(60);
 
   @override
   Widget build(BuildContext context) {
@@ -328,19 +398,19 @@ class EzoAppBar extends StatelessWidget implements PreferredSizeWidget {
       if (store.deviceCode.isNotEmpty) store.deviceCode,
     ].join(' | ');
     return AppBar(
-      toolbarHeight: 78,
+      toolbarHeight: 60,
       backgroundColor: Ezo.header,
       automaticallyImplyLeading: false,
       titleSpacing: 0,
       leading: wide
           ? null
           : IconButton(
-              icon: const Icon(Icons.menu, size: 30, color: Colors.white),
+              icon: const Icon(Icons.menu, size: 26, color: Colors.white),
               onPressed: () => shellKey.currentState?.openDrawer(),
             ),
       title: Row(children: [
         if (wide) const SizedBox(width: 16),
-        const Icon(Icons.verified_outlined, color: Colors.white, size: 30),
+        const Icon(Icons.verified_outlined, color: Colors.white, size: 24),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -348,15 +418,15 @@ class EzoAppBar extends StatelessWidget implements PreferredSizeWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                    color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)),
-            Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                    color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)),
+            Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 11)),
           ]),
         ),
       ]),
       actions: [
         IconButton(
           tooltip: 'Sync',
-          icon: const Icon(Icons.sync, color: Colors.white, size: 28),
+          icon: const Icon(Icons.sync, color: Colors.white, size: 24),
           onPressed: () async {
             final c = cloudSync;
             if (c == null || !c.connected) {
@@ -400,15 +470,20 @@ class _TopCard extends StatelessWidget {
   final Color border;
   final VoidCallback onTap;
   final String? sub;
+  final double width;
   const _TopCard(
       {required this.title,
       required this.value,
       required this.border,
       required this.onTap,
-      this.sub});
+      this.sub,
+      this.width = 160});
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => Container(
+      width: width,
+      margin: const EdgeInsets.only(right: 10),
+      child: Material(
         color: Colors.white,
         shape: RoundedRectangleBorder(
           side: BorderSide(color: border, width: 2),
@@ -417,27 +492,32 @@ class _TopCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title, style: const TextStyle(fontSize: 17)),
-                  const SizedBox(height: 4),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(value,
-                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-                  ),
-                  if (sub != null)
-                    Text(sub!, style: const TextStyle(fontSize: 13, color: Colors.black54)),
-                ]),
+            padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, color: Colors.black54)),
+                ),
+                const Icon(Icons.chevron_right, size: 18, color: Colors.black38),
+              ]),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value,
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
               ),
-              const Icon(Icons.chevron_right),
+              if (sub != null)
+                Text(sub!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Colors.black54, height: 1.2)),
             ]),
           ),
         ),
-      );
+      ));
 }
 
 /// One recent sale, EZO style.

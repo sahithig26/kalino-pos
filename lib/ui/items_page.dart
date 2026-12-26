@@ -300,6 +300,8 @@ class _ItemFormPageState extends State<ItemFormPage> {
   late final _barcode = TextEditingController(text: widget.item?.barcode ?? '');
   late final _opening = TextEditingController(text: '${widget.item?.openingStock ?? 0}');
   late final _low = TextEditingController(text: '${widget.item?.lowStock ?? 0}');
+  late final _biryani = TextEditingController(
+      text: (widget.item?.biryaniCount ?? 0) == 0 ? '' : '${widget.item!.biryaniCount}');
   late String _cat = widget.item?.category ?? '';
   late String _unit = widget.item?.unit ?? '';
   late String _image = widget.item?.image ?? '';
@@ -311,7 +313,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
 
   @override
   void dispose() {
-    for (final c in [_name, _price, _cost, _barcode, _opening, _low]) {
+    for (final c in [_name, _price, _cost, _barcode, _opening, _low, _biryani]) {
       c.dispose();
     }
     super.dispose();
@@ -351,6 +353,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
       barcode: _barcode.text.trim(),
       image: _image,
       favourite: _fav,
+      biryaniCount: int.tryParse(_biryani.text.trim()) ?? 0,
     );
     await store.saveItem(item);
     if (mounted) Navigator.of(context).pop();
@@ -497,6 +500,13 @@ class _ItemFormPageState extends State<ItemFormPage> {
                 style: big,
                 decoration: ezoField('Purchase Price'),
                 validator: (v) => parsePaise(v ?? '') == null ? 'Enter a number' : null,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _biryani,
+                keyboardType: TextInputType.number,
+                style: big,
+                decoration: ezoField('Biryani count (Single 1, Family 4, not biryani 0)'),
               ),
               const SizedBox(height: 18),
               EzoExpand(label: 'GST AND TAX (OPTIONAL)', children: [

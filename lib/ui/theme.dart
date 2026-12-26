@@ -86,7 +86,7 @@ class EzoTabs extends StatelessWidget {
                   alignment: Alignment.center,
                   child: Text(labels[i],
                       style: TextStyle(
-                          fontSize: 17,
+                          fontSize: 15,
                           color: i == index ? Colors.white : Colors.black87,
                           letterSpacing: .3)),
                 ),
@@ -112,7 +112,7 @@ class EzoPill extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 16),
             child: Text(label,
-                style: const TextStyle(color: Colors.white, fontSize: 19, letterSpacing: 2.5)),
+                style: const TextStyle(color: Colors.white, fontSize: 16, letterSpacing: 2)),
           ),
         ),
       );
@@ -126,7 +126,7 @@ InputDecoration ezoField(String hint, {Widget? suffix, String? label}) => InputD
       fillColor: Colors.white,
       suffixIcon: suffix,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-      hintStyle: const TextStyle(fontSize: 19, color: Colors.black45),
+      hintStyle: const TextStyle(fontSize: 16, color: Colors.black45),
       enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
           borderSide: BorderSide(color: Ezo.purple.withValues(alpha: .25), width: 1.5)),
@@ -162,7 +162,7 @@ class _EzoExpandState extends State<EzoExpand> {
           onPressed: () => setState(() => _open = !_open),
           child: Text(widget.label,
               style: TextStyle(
-                  fontSize: 18,
+                  fontSize: 15,
                   letterSpacing: 2.5,
                   color: widget.dark ? Colors.black87 : Ezo.purple)),
         ),

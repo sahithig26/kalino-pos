@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../cloud/cloud_sync.dart';
 import '../data/models.dart';
@@ -10,6 +11,7 @@ import 'greetings_page.dart';
 import 'dashboard_page.dart';
 import 'expenses_page.dart';
 import 'items_page.dart';
+import 'kitchen_page.dart';
 import 'kots_page.dart';
 import 'parties_page.dart';
 import 'payments_page.dart';
@@ -44,8 +46,73 @@ final shellKey = GlobalKey<ScaffoldState>();
 const wideBreakpoint = 900.0;
 bool isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= wideBreakpoint;
 
-class Shell extends StatelessWidget {
+/// Screens visited, so Back goes step by step.
+final _history = <Dest>[];
+Dest _lastDest = Dest.dashboard;
+bool _goingBack = false;
+DateTime? _lastBackPress;
+
+void _recordDest() {
+  final d = currentDest.value;
+  if (d == _lastDest) return;
+  if (!_goingBack) {
+    _history.add(_lastDest);
+    if (_history.length > 30) _history.removeAt(0);
+  }
+  if (d == Dest.dashboard) _history.clear();
+  _lastDest = d;
+}
+
+/// One step back between main screens. Returns false when already home.
+bool goBack() {
+  if (_history.isEmpty) {
+    if (currentDest.value == Dest.dashboard) return false;
+    currentDest.value = Dest.dashboard;
+    return true;
+  }
+  _goingBack = true;
+  currentDest.value = _history.removeLast();
+  _goingBack = false;
+  return true;
+}
+
+class Shell extends StatefulWidget {
   const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  @override
+  void initState() {
+    super.initState();
+    currentDest.addListener(_recordDest);
+  }
+
+  @override
+  void dispose() {
+    currentDest.removeListener(_recordDest);
+    super.dispose();
+  }
+
+  void _onBack() {
+    final sc = shellKey.currentState;
+    if (sc != null && sc.isDrawerOpen) {
+      sc.closeDrawer();
+      return;
+    }
+    if (goBack()) return;
+    final now = DateTime.now();
+    if (_lastBackPress != null && now.difference(_lastBackPress!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackPress = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+          content: Text('Press back again to exit'), duration: Duration(seconds: 2)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +122,8 @@ class Shell extends StatelessWidget {
       builder: (context, dest, _) {
         // Staff can't open owner-only screens even via a stale link.
         final store = StoreScope.of(context);
+        // KOT mode: this phone is the kitchen screen.
+        if (store.flag('kotMode') == true) return const KitchenPage();
         if (!store.canManage &&
             const [Dest.reports, Dest.purchases, Dest.expenses, Dest.moneyOut].contains(dest)) {
           dest = Dest.dashboard;
@@ -80,7 +149,12 @@ class Shell extends StatelessWidget {
         };
         const tabs = [Dest.dashboard, Dest.parties, Dest.items, Dest.settings];
         final tabIndex = tabs.indexOf(dest);
-        return Scaffold(
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _onBack();
+          },
+          child: Scaffold(
           key: shellKey,
           drawer: wide ? null : const Drawer(child: SideMenu()),
           // Phone bottom bar, like EZO: Dashboard / Party / Inventory / Settings.
@@ -89,13 +163,13 @@ class Shell extends StatelessWidget {
               : NavigationBarTheme(
                   data: NavigationBarThemeData(
                     labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
-                        fontSize: 15,
+                        fontSize: 12,
                         color: s.contains(WidgetState.selected) && tabIndex >= 0
                             ? Ezo.purple
                             : Colors.grey.shade600)),
                   ),
                   child: NavigationBar(
-                    height: 72,
+                    height: 58,
                     backgroundColor: Colors.white,
                     surfaceTintColor: Colors.white,
                     indicatorColor: Colors.transparent,
@@ -110,9 +184,9 @@ class Shell extends StatelessWidget {
                         (Icons.settings_outlined, 'Settings'),
                       ])
                         NavigationDestination(
-                          icon: Icon(icon, size: 30, color: Colors.grey.shade600),
+                          icon: Icon(icon, size: 24, color: Colors.grey.shade600),
                           selectedIcon: Icon(icon,
-                              size: 30, color: tabIndex >= 0 ? Ezo.purple : Colors.grey.shade600),
+                              size: 24, color: tabIndex >= 0 ? Ezo.purple : Colors.grey.shade600),
                           label: label,
                         ),
                     ],
@@ -125,7 +199,7 @@ class Shell extends StatelessWidget {
                   Expanded(child: page),
                 ])
               : page,
-        );
+        ));
       },
     );
   }
@@ -162,7 +236,7 @@ class AppPage extends StatelessWidget {
             ? () => Navigator.of(context).pop()
             : wide
                 ? null
-                : () => currentDest.value = Dest.dashboard,
+                : () => goBack(),
       ),
       body: syncStrip ? Column(children: [const SyncStrip(), Expanded(child: body)]) : body,
       floatingActionButton: fab,
@@ -179,7 +253,7 @@ class EzoBar extends StatelessWidget implements PreferredSizeWidget {
   const EzoBar({super.key, required this.title, this.actions, this.onBack});
 
   @override
-  Size get preferredSize => const Size.fromHeight(72);
+  Size get preferredSize => const Size.fromHeight(58);
 
   @override
   Widget build(BuildContext context) {
@@ -187,12 +261,12 @@ class EzoBar extends StatelessWidget implements PreferredSizeWidget {
     final st = store.settings;
     final canPop = Navigator.of(context).canPop();
     return AppBar(
-      toolbarHeight: 72,
+      toolbarHeight: 58,
       backgroundColor: Ezo.header,
       foregroundColor: Colors.white,
       automaticallyImplyLeading: false,
       leading: onBack != null
-          ? IconButton(icon: const Icon(Icons.arrow_back, size: 28), onPressed: onBack)
+          ? IconButton(icon: const Icon(Icons.arrow_back, size: 24), onPressed: onBack)
           : canPop
               ? IconButton(
                   icon: const Icon(Icons.arrow_back, size: 28),
@@ -202,11 +276,11 @@ class EzoBar extends StatelessWidget implements PreferredSizeWidget {
         Text(title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Colors.white)),
         Text(
           ['v$appVersion', if (st.phone.isNotEmpty) st.phone, if (store.deviceCode.isNotEmpty) store.deviceCode]
               .join(' | '),
-          style: const TextStyle(fontSize: 13, color: Colors.white70),
+          style: const TextStyle(fontSize: 11, color: Colors.white70),
         ),
       ]),
       actions: actions,
@@ -299,11 +373,11 @@ class SideMenu extends StatelessWidget {
       nav.push(MaterialPageRoute(builder: builder));
     }
 
-    const titleStyle = TextStyle(fontSize: 19, color: Colors.black87, letterSpacing: .2);
+    const titleStyle = TextStyle(fontSize: 16, color: Colors.black87, letterSpacing: .2);
     Widget item(String label, IconData icon, VoidCallback onTap, {bool selected = false, Widget? trailing}) =>
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 4),
-          leading: Icon(icon, size: 30, color: Colors.black87),
+          leading: Icon(icon, size: 24, color: Colors.black87),
           title: Text(label, style: titleStyle),
           trailing: trailing,
           selected: selected,
@@ -316,7 +390,7 @@ class SideMenu extends StatelessWidget {
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
             tilePadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 4),
-            leading: Icon(icon, size: 30, color: Colors.black87),
+            leading: Icon(icon, size: 24, color: Colors.black87),
             title: Text(label, style: titleStyle),
             iconColor: Colors.black87,
             collapsedIconColor: Colors.black87,
@@ -326,7 +400,7 @@ class SideMenu extends StatelessWidget {
         );
     Widget sub(String label, VoidCallback onTap) => ListTile(
           dense: true,
-          title: Text(label, style: const TextStyle(fontSize: 17)),
+          title: Text(label, style: const TextStyle(fontSize: 15)),
           onTap: onTap,
         );
     const div = Divider(indent: 22, endIndent: 22, height: 24, thickness: 1.2);
@@ -362,7 +436,7 @@ class SideMenu extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white, fontSize: 21, fontWeight: FontWeight.w900, height: 1.25)),
+                            color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900, height: 1.25)),
                     const SizedBox(height: 6),
                     Text(st.address.isEmpty ? '-' : st.address,
                         maxLines: 1,

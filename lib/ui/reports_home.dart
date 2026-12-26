@@ -140,6 +140,9 @@ class ReportsPage extends StatelessWidget {
       );
 
   // ---------------------------------------------------------------- builders
+  static ReportTable itemSaleReport(AppStore s, DateSpan sp) => _itemSale(s, sp);
+  static ReportTable discountReport(AppStore s, DateSpan sp) => _discount(s, sp);
+
   static String _m(int p) => money(p);
   static List<Sale> _sales(AppStore s, DateSpan sp, [VKind k = VKind.sale]) => s.vouchers
       .where((v) => v.kind == k && v.counts && sp.has(v.dateTime))

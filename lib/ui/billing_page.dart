@@ -21,8 +21,9 @@ class BillDraft extends ChangeNotifier {
   String note = '';
   String refNo = '';
   bool paidFull = true; // "Received" tick
-  int receivedAmt = 0; // when not fully paid
-  int? upiAmt; // UPI part when mode is UPI (null = all of it)
+  int? upiAmt; // UPI part typed (null = whole bill in [mode])
+  int? cashAmt; // cash part typed when not fully received
+  double? discPct; // discount typed as % (recomputed as items change)
   final Map<String, int> sentQty = {}; // quick bill: qty already sent to kitchen
   int generation = 0; // bumps on clear so text boxes reset
 
@@ -39,8 +40,11 @@ class BillDraft extends ChangeNotifier {
     final t = s.totals.total;
     mode = s.upiPart > 0 ? PayMode.upi : PayMode.cash;
     paidFull = s.received >= t;
-    receivedAmt = s.received;
     upiAmt = s.upiPart > 0 && s.cashPart > 0 ? s.upiPart : null;
+    if (!paidFull) {
+      upiAmt = s.upiPart;
+      cashAmt = s.cashPart;
+    }
   }
 
   BillDraft.fromTable(TableOrder t) {
@@ -69,9 +73,20 @@ class BillDraft extends ChangeNotifier {
 
   /// Money received for a bill of [total]: (upi, cash).
   (int, int) split(int total) {
-    final recv = paidFull ? total : receivedAmt.clamp(0, total);
-    final upi = mode == PayMode.upi ? (upiAmt ?? recv).clamp(0, recv) : 0;
-    return (upi, recv - upi);
+    if (paidFull) {
+      final upi = (upiAmt ?? (mode == PayMode.upi ? total : 0)).clamp(0, total);
+      return (upi, total - upi);
+    }
+    final upi = (upiAmt ?? 0).clamp(0, total);
+    final cash = (cashAmt ?? 0).clamp(0, total - upi);
+    return (upi, cash);
+  }
+
+  @override
+  void notifyListeners() {
+    final p = discPct;
+    if (p != null) discount = (gross * p / 100).round();
+    super.notifyListeners();
   }
 
   /// Lines not yet sent to the kitchen (quick bill).
@@ -140,8 +155,9 @@ class BillDraft extends ChangeNotifier {
     note = '';
     refNo = '';
     paidFull = true;
-    receivedAmt = 0;
     upiAmt = null;
+    cashAmt = null;
+    discPct = null;
     sentQty.clear();
     generation++;
     notifyListeners();
@@ -189,8 +205,14 @@ class _BillingPageState extends State<BillingPage> {
   late final VKind kind;
   AppStore? _store;
   bool _saving = false;
-  final _recvCtl = TextEditingController();
   final _upiCtl = TextEditingController();
+  final _cashCtl = TextEditingController();
+  final _givenCtl = TextEditingController();
+  final _discCtl = TextEditingController();
+  final _upiFocus = FocusNode();
+  final _cashFocus = FocusNode();
+  bool _discIsPct = false;
+  int _given = 0;
   int _gen = -1;
 
   static const _best = '__best';
@@ -213,19 +235,39 @@ class _BillingPageState extends State<BillingPage> {
     _onDraft();
   }
 
+  /// Keeps the Cash / UPI / discount boxes in step with the bill.
   void _onDraft() {
     if (_gen != draft.generation) {
       _gen = draft.generation;
-      _recvCtl.text = draft.paidFull ? '' : paiseToInput(draft.receivedAmt);
-      _upiCtl.text = draft.upiAmt == null ? '' : paiseToInput(draft.upiAmt!);
+      _givenCtl.text = '';
+      _given = 0;
+      _discIsPct = draft.discPct != null;
+      _discCtl.text = draft.discPct != null
+          ? _trim(draft.discPct!)
+          : draft.discount == 0
+              ? ''
+              : paiseToInput(draft.discount);
     }
+    final store = _store;
+    if (store == null) return;
+    final total = _total(store);
+    final (upi, cash) = draft.split(total);
+    String show(int p) => p == 0 ? '' : _n(p);
+    if (!_upiFocus.hasFocus && _upiCtl.text != show(upi)) _upiCtl.text = show(upi);
+    if (!_cashFocus.hasFocus && _cashCtl.text != show(cash)) _cashCtl.text = show(cash);
   }
+
+  static String _trim(double d) => d == d.roundToDouble() ? '${d.toInt()}' : '$d';
+
+  Party? _party(AppStore store) => draft.partyId == null ? null : store.partyById(draft.partyId);
+  bool _online(AppStore store) => _party(store)?.online == true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_store == null) {
       _store = StoreScope.read(context);
+      _onDraft();
       final t = widget.table;
       if (t != null && _store!.tableOrder(t.table) != null) _lock(t);
     }
@@ -250,8 +292,11 @@ class _BillingPageState extends State<BillingPage> {
     if (widget.mode == BillMode.table) draft.removeListener(_syncTable);
     if (widget.mode != BillMode.quick) draft.dispose();
     _scroll.dispose();
-    _recvCtl.dispose();
-    _upiCtl.dispose();
+    for (final c in [_upiCtl, _cashCtl, _givenCtl, _discCtl]) {
+      c.dispose();
+    }
+    _upiFocus.dispose();
+    _cashFocus.dispose();
     super.dispose();
   }
 
@@ -352,7 +397,7 @@ class _BillingPageState extends State<BillingPage> {
           _box('+ Item',
               onTap: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const ItemFormPage()))),
-        if (mode == BillMode.quick) _box('HOLD', onTap: _hold),
+        if (mode == BillMode.quick || mode == BillMode.table) _box('HOLD', onTap: _hold),
         if (mode == BillMode.quick || (mode == BillMode.newVoucher && kind != VKind.purchase))
           ListenableBuilder(
             listenable: draft,
@@ -536,6 +581,14 @@ class _BillingPageState extends State<BillingPage> {
 
   String _n(int p) => (p / 100).toStringAsFixed(p % 100 == 0 ? 0 : 2);
 
+  InputDecoration _small(String hint, {String? prefix}) => InputDecoration(
+        isDense: true,
+        hintText: hint,
+        prefixText: prefix,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        border: const OutlineInputBorder(),
+      );
+
   Widget _bottom(BuildContext context) => ListenableBuilder(
         listenable: draft,
         builder: (context, _) {
@@ -544,6 +597,9 @@ class _BillingPageState extends State<BillingPage> {
           final (upi, cash) = draft.split(total);
           final empty = draft.lines.isEmpty;
           final due = total - upi - cash;
+          final online = _online(store);
+          final ret = _given - cash;
+          const t15 = TextStyle(fontSize: 15);
           return Material(
             color: Colors.white,
             elevation: 8,
@@ -552,90 +608,165 @@ class _BillingPageState extends State<BillingPage> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  if (_hasPayment)
-                    Row(children: [
-                      Text('Total: ${_n(total)}', style: const TextStyle(fontSize: 18)),
-                      const SizedBox(width: 4),
-                      Checkbox(
-                        value: draft.paidFull,
-                        activeColor: Ezo.purple,
+                  // Total + discount
+                  Row(children: [
+                    Text('Total: ${_n(total)}',
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    const Text('Disc ', style: t15),
+                    SizedBox(
+                      width: 64,
+                      child: TextField(
+                        controller: _discCtl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: t15,
+                        decoration: _small('0'),
                         onChanged: (v) {
-                          draft.paidFull = v ?? true;
-                          if (!draft.paidFull) {
-                            draft.receivedAmt = 0;
-                            _recvCtl.text = '';
+                          if (_discIsPct) {
+                            final p = double.tryParse(v.trim()) ?? 0;
+                            draft.discPct = p.clamp(0, 100).toDouble();
+                          } else {
+                            draft.discPct = null;
+                            draft.discount = parsePaise(v) ?? 0;
                           }
                           draft.touch();
                         },
                       ),
-                      Text(kind == VKind.purchase ? 'Paid: ' : 'Received: ',
-                          style: const TextStyle(fontSize: 18)),
-                      if (draft.paidFull)
-                        Text(_n(total), style: const TextStyle(fontSize: 18))
-                      else
+                    ),
+                    const SizedBox(width: 4),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('₹')),
+                        ButtonSegment(value: true, label: Text('%')),
+                      ],
+                      selected: {_discIsPct},
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity(horizontal: -4, vertical: -4),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onSelectionChanged: (v) {
+                        setState(() => _discIsPct = v.first);
+                        _discCtl.text = '';
+                        draft.discPct = null;
+                        draft.discount = 0;
+                        draft.touch();
+                      },
+                    ),
+                  ]),
+                  if (draft.discount > 0)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Text('Discount ₹${_n(draft.discount)}',
+                          style: const TextStyle(fontSize: 12, color: Colors.deepOrange)),
+                    ),
+                  if (_hasPayment && online)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.all(8),
+                      color: const Color(0xFFFFF3E0),
+                      child: Text(
+                          'ONLINE ORDER (${_party(store)!.name}): not added to counter cash/UPI. '
+                          'Paid later by the app.',
+                          style: const TextStyle(fontSize: 13)),
+                    ),
+                  if (_hasPayment && !online) ...[
+                    const SizedBox(height: 4),
+                    Row(children: [
+                      _pill('UPI', PayMode.upi, upi > 0),
+                      SizedBox(
+                        width: 64,
+                        child: TextField(
+                          controller: _upiCtl,
+                          focusNode: _upiFocus,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          style: t15,
+                          decoration: _small('0'),
+                          onChanged: (v) {
+                            final p = parsePaise(v) ?? 0;
+                            draft.upiAmt = p;
+                            if (draft.paidFull) draft.mode = p > 0 ? PayMode.upi : PayMode.cash;
+                            draft.touch();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      _pill('Cash', PayMode.cash, cash > 0),
+                      SizedBox(
+                        width: 64,
+                        child: TextField(
+                          controller: _cashCtl,
+                          focusNode: _cashFocus,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          style: t15,
+                          decoration: _small('0'),
+                          onChanged: (v) {
+                            final p = parsePaise(v) ?? 0;
+                            if (draft.paidFull) {
+                              final u = total - p;
+                              draft.upiAmt = u < 0 ? 0 : u;
+                              draft.mode = u > 0 ? PayMode.upi : PayMode.cash;
+                            } else {
+                              draft.cashAmt = p;
+                            }
+                            draft.touch();
+                          },
+                        ),
+                      ),
+                    ]),
+                    Row(children: [
+                      SizedBox(
+                        width: 26,
+                        height: 30,
+                        child: Checkbox(
+                          value: draft.paidFull,
+                          activeColor: Ezo.purple,
+                          onChanged: (v) {
+                            draft.paidFull = v ?? true;
+                            draft.upiAmt = draft.paidFull ? null : 0;
+                            draft.cashAmt = draft.paidFull ? null : 0;
+                            draft.touch();
+                          },
+                        ),
+                      ),
+                      Text(kind == VKind.purchase ? 'Fully paid' : 'Fully received',
+                          style: const TextStyle(fontSize: 13)),
+                      const SizedBox(width: 10),
+                      if (cash > 0) ...[
+                        const Text('Given ', style: TextStyle(fontSize: 13)),
                         SizedBox(
-                          width: 90,
+                          width: 60,
                           child: TextField(
-                            controller: _recvCtl,
-                            autofocus: true,
+                            controller: _givenCtl,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            style: const TextStyle(fontSize: 18),
-                            decoration: const InputDecoration(isDense: true, hintText: '0'),
-                            onChanged: (v) {
-                              draft.receivedAmt = parsePaise(v) ?? 0;
-                              draft.touch();
-                            },
+                            style: const TextStyle(fontSize: 14),
+                            decoration: _small(_n(cash)),
+                            onChanged: (v) => setState(() => _given = parsePaise(v) ?? 0),
                           ),
                         ),
-                      if (!draft.paidFull && due > 0) ...[
-                        const Spacer(),
-                        Text('Due ${_n(due)}',
-                            style: const TextStyle(fontSize: 15, color: Colors.red)),
-                      ],
-                    ]),
-                  if (_hasPayment && !empty && upi + cash > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(children: [
-                        _pill('UPI', PayMode.upi),
-                        _pill('Cash', PayMode.cash),
                         const SizedBox(width: 8),
-                        if (draft.mode == PayMode.upi) ...[
-                          SizedBox(
-                            width: 80,
-                            child: TextField(
-                              controller: _upiCtl,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              style: const TextStyle(fontSize: 16),
-                              decoration: InputDecoration(
-                                  isDense: true, prefixText: '₹', hintText: _n(upi + cash)),
-                              onChanged: (v) {
-                                draft.upiAmt = v.trim().isEmpty ? null : parsePaise(v);
-                                draft.touch();
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              cash > 0 ? '+ Cash ${_n(cash)} = ${_n(upi + cash)}' : 'all UPI',
-                              style: const TextStyle(fontSize: 14, color: Ezo.green),
-                            ),
-                          ),
-                        ],
-                      ]),
-                    ),
+                        if (_given > 0)
+                          Text(ret >= 0 ? 'Return ${_n(ret)}' : 'Short ${_n(-ret)}',
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: ret >= 0 ? Ezo.green : Colors.red)),
+                      ],
+                      const Spacer(),
+                      if (due > 0 && !empty)
+                        Text('Due ${_n(due)}',
+                            style: const TextStyle(fontSize: 14, color: Colors.red)),
+                    ]),
+                  ],
+                  const SizedBox(height: 4),
                   Row(children: [
                     Expanded(flex: 4, child: _outBtn('DETAILS', () => _details(context))),
-                    if (kind == VKind.sale && mode != BillMode.edit) ...[
-                      const SizedBox(width: 8),
-                      Expanded(flex: 4, child: _outBtn('KOT', empty || _saving ? null : _kot)),
-                    ],
                     const SizedBox(width: 8),
                     Expanded(
                       flex: 8,
                       child: SizedBox(
-                        height: 56,
+                        height: 48,
                         child: FilledButton(
                           style: FilledButton.styleFrom(
                             backgroundColor: Ezo.purple,
@@ -647,7 +778,7 @@ class _BillingPageState extends State<BillingPage> {
                           child: FittedBox(
                             child: Text(
                                 '${mode == BillMode.edit ? 'UPDATE' : 'SAVE'} (₹ ${_n(total)})',
-                                style: const TextStyle(fontSize: 18)),
+                                style: const TextStyle(fontSize: 16)),
                           ),
                         ),
                       ),
@@ -660,30 +791,32 @@ class _BillingPageState extends State<BillingPage> {
         },
       );
 
-  Widget _pill(String label, PayMode m) {
-    final on = draft.mode == m;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          backgroundColor: on ? const Color(0xFFB7AEF0) : Colors.white,
-          foregroundColor: Colors.black87,
-          side: const BorderSide(color: Ezo.purple, width: 1.5),
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          minimumSize: const Size(0, 38),
+  Widget _pill(String label, PayMode m, bool on) => Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () {
+            FocusScope.of(context).unfocus();
+            draft.paidFull = true;
+            draft.upiAmt = null;
+            draft.cashAmt = null;
+            draft.mode = m;
+            draft.touch();
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: on ? const Color(0xFFB7AEF0) : Colors.white,
+              border: Border.all(color: Ezo.purple, width: 1.5),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(label, style: const TextStyle(fontSize: 14)),
+          ),
         ),
-        onPressed: () {
-          draft.set(mode: m);
-          _upiCtl.text = '';
-        },
-        child: Text(label, style: const TextStyle(fontSize: 17)),
-      ),
-    );
-  }
+      );
 
   Widget _outBtn(String label, VoidCallback? onTap) => SizedBox(
-        height: 56,
+        height: 48,
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
             foregroundColor: Colors.black54,
@@ -692,7 +825,7 @@ class _BillingPageState extends State<BillingPage> {
             padding: EdgeInsets.zero,
           ),
           onPressed: onTap,
-          child: FittedBox(child: Text(label, style: const TextStyle(fontSize: 18))),
+          child: FittedBox(child: Text(label, style: const TextStyle(fontSize: 16))),
         ),
       );
 
@@ -706,24 +839,48 @@ class _BillingPageState extends State<BillingPage> {
         ),
       ));
 
+  /// HOLD: keeps the bill open and sends new items to the kitchen (KOT).
   Future<void> _hold() async {
     final store = StoreScope.read(context);
     if (draft.lines.isEmpty) {
-      currentDest.value = Dest.tables; // held bills are listed with tables
+      if (mode == BillMode.quick) currentDest.value = Dest.tables; // held bills live with tables
       return;
     }
-    var n = 1;
-    while (store.tableOrder('Hold $n') != null) {
-      n++;
+    if (await strictSyncBlocks(context)) return;
+    if (!mounted) return;
+    Kot? kot;
+    String msg;
+    if (mode == BillMode.table) {
+      final t = widget.table!;
+      t.lines = draft.lines.map((l) => l.copy()).toList();
+      t.note = draft.note;
+      kot = await store.sendTableKot(t);
+      msg = 'Table ${t.table} on hold';
+    } else {
+      var n = 1;
+      while (store.tableOrder('Hold $n') != null) {
+        n++;
+      }
+      final name = draft.table.trim().isNotEmpty && store.tableOrder(draft.table.trim()) == null
+          ? draft.table.trim()
+          : 'Hold $n';
+      final t = store.startTable(name);
+      t.lines = draft.lines.map((l) => l.copy()).toList();
+      t.partyId = draft.partyId;
+      t.note = draft.note;
+      kot = await store.addKot(name == 'Hold $n' ? name : 'Table $name', draft.unsent, note: draft.note);
+      t.sent = {for (final l in t.lines) l.itemId: l.qty};
+      await store.saveTable(t);
+      draft.clear();
+      msg = 'Bill held as "$name". Open it from Tables.';
     }
-    final t = store.startTable('Hold $n');
-    t.lines = draft.lines.map((l) => l.copy()).toList();
-    t.sent = Map.of(draft.sentQty);
-    t.partyId = draft.partyId;
-    t.note = draft.note;
-    await store.saveTable(t);
-    draft.clear();
-    if (mounted) toast(context, 'Bill held as "Hold $n". Open it from Tables.');
+    if (!mounted) return;
+    toast(context, kot == null ? msg : '$msg  •  KOT ${kot.no} sent');
+    if (kot != null && _printOn) await PrintService.printKot(context, kot, store.settings);
+    if (!mounted) return;
+    // HOLD takes you back to the home page for the next sale.
+    if (mode == BillMode.table) Navigator.of(context).pop();
+    currentDest.value = Dest.dashboard;
   }
 
   String _kotLabel() {
@@ -732,38 +889,11 @@ class _BillingPageState extends State<BillingPage> {
     return draft.orderType == OrderType.dineIn ? 'Counter' : draft.orderType.label;
   }
 
-  Future<void> _kot() async {
-    final store = StoreScope.read(context);
-    if (await strictSyncBlocks(context)) return;
-    Kot? kot;
-    if (mode == BillMode.table) {
-      final t = widget.table!;
-      t.lines = draft.lines.map((l) => l.copy()).toList();
-      t.note = draft.note;
-      kot = await store.sendTableKot(t);
-    } else {
-      final lines = draft.unsent;
-      kot = await store.addKot(_kotLabel(), lines, note: draft.note);
-      if (kot != null) {
-        for (final l in draft.lines) {
-          draft.sentQty[l.itemId] = l.qty;
-        }
-      }
-    }
-    if (!mounted) return;
-    if (kot == null) {
-      toast(context, 'No new items to send to the kitchen');
-      return;
-    }
-    toast(context, 'KOT ${kot.no} sent');
-    await PrintService.printKot(context, kot, store.settings);
-  }
-
   Future<void> _save() async {
     final store = StoreScope.read(context);
     if (draft.lines.isEmpty) return;
     final total = _total(store);
-    final (upi, cash) = _hasPayment ? draft.split(total) : (0, 0);
+    final (upi, cash) = _hasPayment && !_online(store) ? draft.split(total) : (0, 0);
     if (_hasPayment && upi + cash < total && draft.partyId == null) {
       toast(context, kind == VKind.purchase
           ? 'Not fully paid: pick the supplier in DETAILS first'
@@ -807,7 +937,7 @@ class _BillingPageState extends State<BillingPage> {
         final t = widget.table!;
         kot = await store.addKot('Table ${t.table}', t.unsent, note: t.note);
         await store.closeTable(t);
-      } else if (mode == BillMode.quick && st.kotWithQuickBill) {
+      } else if (mode == BillMode.quick) {
         kot = await store.addKot(_kotLabel(), draft.unsent, note: draft.note);
       }
 
@@ -816,7 +946,7 @@ class _BillingPageState extends State<BillingPage> {
       if (!mounted) return;
       toast(context,
           '${kind.label} ${sale.no} ${mode == BillMode.edit ? 'updated' : 'saved'}  •  ${sale.payLabel}  •  ${money(sale.totals.total)}');
-      if (kot != null && (print || isTable)) await PrintService.printKot(context, kot, st);
+      if (kot != null && print) await PrintService.printKot(context, kot, st);
       if (print && mounted) await PrintService.printSale(context, sale, st);
       if (mounted && mode != BillMode.quick) Navigator.of(context).pop(true);
     } catch (e) {
@@ -1161,6 +1291,7 @@ class _CartPanelState extends State<CartPanel> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: ezoField('Discount (₹)'),
             onChanged: (v) {
+              d.discPct = null;
               d.discount = parsePaise(v) ?? 0;
               d.touch();
             },
