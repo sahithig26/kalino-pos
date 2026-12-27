@@ -56,7 +56,7 @@ class ReportData {
   /// Sales money by how it was paid: Cash, UPI, Due (unpaid).
   Map<String, int> get byMode => {
         'Cash': sales.fold(0, (a, v) => a + v.cashPart),
-        'UPI': sales.fold(0, (a, v) => a + v.upiPart),
+        'P.P': sales.fold(0, (a, v) => a + v.upiPart),
         'Due (not paid)': sales.fold(0, (a, v) => a + v.due),
       };
 

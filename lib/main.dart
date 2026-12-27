@@ -32,11 +32,13 @@ class PosApp extends StatelessWidget {
     return MaterialApp(
       title: 'Kalino POS',
       debugShowCheckedModeBanner: false,
-      // All text about 12% smaller than the phone's setting, so more fits on screen.
+      // Text size (Settings → Text size): Small / Medium / Large, set per phone.
       builder: (context, child) {
         final mq = MediaQuery.of(context);
+        final f = StoreScope.of(context).flag('textScale');
+        final k = f is num ? f.toDouble() : 0.88;
         return MediaQuery(
-          data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(1) * 0.88)),
+          data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(1) * k)),
           child: child!,
         );
       },

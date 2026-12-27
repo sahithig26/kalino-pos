@@ -75,11 +75,13 @@ class _KotsPageState extends State<KotsPage> {
                             '${fmtDateTime(k.dateTime)}  •  $count items: ${k.lines.map((l) => '${l.qty}x ${l.name}').join(', ')}',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis),
-                        trailing: IconButton(
-                          tooltip: 'Reprint',
-                          icon: const Icon(Icons.print),
-                          onPressed: () => PrintService.printKot(context, k, store.settings),
-                        ),
+                        trailing: store.isOwner
+                            ? IconButton(
+                                tooltip: 'Reprint',
+                                icon: const Icon(Icons.print),
+                                onPressed: () => PrintService.printKot(context, k, store.settings),
+                              )
+                            : null,
                         onTap: () => Navigator.of(context)
                             .push(MaterialPageRoute(builder: (_) => KotDetailPage(k))),
                       );
@@ -97,13 +99,35 @@ class KotDetailPage extends StatelessWidget {
   const KotDetailPage(this.kot, {super.key});
   @override
   Widget build(BuildContext context) {
-    final st = StoreScope.of(context).settings;
+    final store = StoreScope.of(context);
+    final st = store.settings;
     return Scaffold(
-      appBar: AppBar(title: Text('KOT #${kot.no}')),
+      appBar: AppBar(title: Text('KOT #${kot.no}'), actions: [
+        IconButton(
+          tooltip: kot.starred ? 'Remove star' : 'Star for owner to check',
+          icon: Icon(kot.starred ? Icons.star : Icons.star_border, color: Colors.amber),
+          onPressed: () => store.setKotStar(kot, !kot.starred),
+        ),
+        if (store.isOwner)
+          IconButton(
+            tooltip: 'Delete KOT',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () async {
+              if (await confirm(context, 'Delete KOT #${kot.no}?',
+                  'Removed from the KOT list. Restore from the recycle bin within 30 days.',
+                  yes: 'Delete')) {
+                await store.deleteKot(kot);
+                if (context.mounted) Navigator.of(context).pop();
+              }
+            },
+          ),
+      ]),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         ReceiptPreview(lines: kotLines(kot, st), paper: st.paper),
       ]),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: !store.isOwner
+          ? null
+          : SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: FilledButton.icon(

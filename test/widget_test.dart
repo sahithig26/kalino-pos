@@ -102,7 +102,7 @@ void main() {
     expect(split.upiPart, 30000);
     expect(split.cashPart, 20000);
     expect(split.due, 0);
-    expect(split.payLabel, 'UPI 300 + Cash 200');
+    expect(split.payLabel, 'P.P 300 + Cash 200');
     final part = bill(upi: 10000, cash: 0, mode: PayMode.upi);
     expect(part.due, 40000);
     // Older bills (no split saved) are fully paid in their mode.

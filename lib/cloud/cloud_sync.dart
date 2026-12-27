@@ -12,7 +12,7 @@ import 'firebase_options.dart';
 /// The one cloud sync instance (null until main() creates it).
 CloudSync? cloudSync;
 
-const roles = ['manager', 'staff'];
+const roles = ['owner', 'staff'];
 
 String roleLabel(String r) => switch (r) {
       'owner' => 'Owner',
@@ -70,6 +70,8 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   bool _fromCache = true;
   DateTime? lastSynced;
   Timer? _heartbeat;
+  String? _blocked; // why the last sign-in was refused
+  bool authReady = false; // first login check finished (no login screen flash)
   final Set<String> _pendingCols = {};
   int _inFlight = 0;
   DateTime _offlineSince = DateTime.now(); // when we last lost the cloud
@@ -130,11 +132,13 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   }
 
   Future<void> _onUser(User? u) async {
+    authReady = true;
     await _stopListening();
     user = u;
     bizId = null;
     if (u == null) {
-      status = 'Not signed in';
+      status = _blocked ?? 'Not signed in';
+      _blocked = null;
       notifyListeners();
       return;
     }
@@ -490,7 +494,31 @@ class CloudSync extends ChangeNotifier implements CloudHook {
               (d.data()['name'] as String?) ?? ''))
           .toList());
 
+  /// The main owner + 2 co-owners; up to 5 staff.
+  static const maxOwners = 3;
+  static const maxStaff = 5;
+
+  /// Owner: forget an old phone so its slot can be used again.
+  Future<void> removeDevice(String id) => _root.collection('devices').doc(id).delete();
+
   Future<String> createInvite(String role, String name) async {
+    final members = await _root.collection('members').where('active', isEqualTo: true).get();
+    final pending = await _fs.collection('invites').where('bizId', isEqualTo: bizId).get();
+    bool isOwnerRole(Map<String, dynamic> d) => d['role'] == 'owner';
+    if (role == 'owner') {
+      final n = members.docs.where((d) => isOwnerRole(d.data())).length +
+          pending.docs.where((d) => isOwnerRole(d.data())).length;
+      if (n + 1 >= maxOwners) {
+        throw 'Up to $maxOwners owner logins (you + ${maxOwners - 1} more). '
+            'Remove an owner or an unused owner invite first.';
+      }
+    } else {
+      final n = members.docs.where((d) => !isOwnerRole(d.data())).length +
+          pending.docs.where((d) => !isOwnerRole(d.data())).length;
+      if (n >= maxStaff) {
+        throw 'Up to $maxStaff staff logins. Remove a staff member or an unused invite first.';
+      }
+    }
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final r = Random.secure();
     final code = List.generate(6, (_) => chars[r.nextInt(chars.length)]).join();

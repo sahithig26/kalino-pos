@@ -191,7 +191,7 @@ enum PayMode { cash, upi, card, cheque, credit }
 extension PayModeLabel on PayMode {
   String get label => switch (this) {
         PayMode.cash => 'Cash',
-        PayMode.upi => 'UPI',
+        PayMode.upi => 'P.P',
         PayMode.card => 'Card',
         PayMode.cheque => 'Cheque',
         PayMode.credit => 'Credit',
@@ -330,6 +330,7 @@ class Sale {
   final String dev; // device code, keeps bill numbers unique across devices
   bool cancelled;
   String? convertedTo; // estimate/order -> sale id
+  bool starred; // flagged by staff for the owner to check (cancelled / mistake)
   /// Money received, split by mode (paise). Null on older bills,
   /// where the whole bill was paid in [mode].
   final int? upiAmt;
@@ -357,6 +358,7 @@ class Sale {
     this.convertedTo,
     this.upiAmt,
     this.cashAmt,
+    this.starred = false,
   });
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
@@ -376,7 +378,7 @@ class Sale {
     final parts = <String>[];
     final t = totals.total;
     String r(int p) => (p / 100).toStringAsFixed(p % 100 == 0 ? 0 : 2);
-    if (upiPart > 0) parts.add(upiPart == t ? 'UPI' : 'UPI ${r(upiPart)}');
+    if (upiPart > 0) parts.add(upiPart == t ? 'P.P' : 'P.P ${r(upiPart)}');
     if (cashPart > 0) parts.add(cashPart == t ? 'Cash' : 'Cash ${r(cashPart)}');
     final d = t - received;
     if (d > 0) parts.add(parts.isEmpty ? 'Due' : 'Due ${r(d)}');
@@ -425,6 +427,7 @@ class Sale {
         'convertedTo': convertedTo,
         if (upiAmt != null) 'upiAmt': upiAmt,
         if (cashAmt != null) 'cashAmt': cashAmt,
+        'starred': starred,
       };
 
   factory Sale.fromMap(Map<String, Object?> m) => Sale(
@@ -448,6 +451,7 @@ class Sale {
         convertedTo: m['convertedTo'] as String?,
         upiAmt: m['upiAmt'] == null ? null : _i(m['upiAmt']),
         cashAmt: m['cashAmt'] == null ? null : _i(m['cashAmt']),
+        starred: _b(m['starred']),
       );
 }
 
@@ -690,6 +694,7 @@ class Kot {
   final List<SaleLine> lines;
   final String note;
   int doneAt; // 0 = still cooking; else when the kitchen tapped DONE
+  bool starred; // flagged by staff for the owner to check
 
   Kot({
     required this.id,
@@ -699,6 +704,7 @@ class Kot {
     required this.lines,
     this.note = '',
     this.doneAt = 0,
+    this.starred = false,
   });
 
   bool get done => doneAt > 0;
@@ -713,6 +719,7 @@ class Kot {
         'lines': lines.map((l) => l.toMap()).toList(),
         'note': note,
         'doneAt': doneAt,
+        'starred': starred,
       };
 
   factory Kot.fromMap(Map<String, Object?> m) => Kot(
@@ -723,6 +730,7 @@ class Kot {
         lines: _lines(m['lines']),
         note: _s(m['note']),
         doneAt: _i(m['doneAt']),
+        starred: _b(m['starred']),
       );
 }
 
@@ -749,6 +757,8 @@ class Settings {
   List<String> itemCats; // categories created before any item uses them
   List<String> partyCats;
   List<String> tableOrder; // custom order of table boxes
+  List<String> partyOrder; // custom order of parties (tables) on the sale screen
+  List<String> itemOrder; // custom order of items (billing grid, item-wise report)
   Map<String, int> biryaniIn; // 'yyyy-mm-dd' -> biryanis made that day
 
   Settings({
@@ -772,10 +782,14 @@ class Settings {
     List<String>? itemCats,
     List<String>? partyCats,
     List<String>? tableOrder,
+    List<String>? partyOrder,
+    List<String>? itemOrder,
     Map<String, int>? biryaniIn,
   })  : itemCats = itemCats ?? [],
         partyCats = partyCats ?? [],
         tableOrder = tableOrder ?? [],
+        partyOrder = partyOrder ?? [],
+        itemOrder = itemOrder ?? [],
         biryaniIn = biryaniIn ?? {};
 
   Map<String, Object?> toMap() => {
@@ -799,6 +813,8 @@ class Settings {
         'itemCats': itemCats,
         'partyCats': partyCats,
         'tableOrder': tableOrder,
+        'partyOrder': partyOrder,
+        'itemOrder': itemOrder,
         'biryaniIn': biryaniIn,
       };
 
@@ -823,6 +839,8 @@ class Settings {
         itemCats: ((m['itemCats'] as List?) ?? const []).map((e) => '$e').toList(),
         partyCats: ((m['partyCats'] as List?) ?? const []).map((e) => '$e').toList(),
         tableOrder: ((m['tableOrder'] as List?) ?? const []).map((e) => '$e').toList(),
+        partyOrder: ((m['partyOrder'] as List?) ?? const []).map((e) => '$e').toList(),
+        itemOrder: ((m['itemOrder'] as List?) ?? const []).map((e) => '$e').toList(),
         biryaniIn: {
           for (final e in ((m['biryaniIn'] as Map?) ?? const {}).entries) '${e.key}': _i(e.value)
         },

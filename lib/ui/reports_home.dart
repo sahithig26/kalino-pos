@@ -143,6 +143,25 @@ class ReportsPage extends StatelessWidget {
   static ReportTable itemSaleReport(AppStore s, DateSpan sp) => _itemSale(s, sp);
   static ReportTable discountReport(AppStore s, DateSpan sp) => _discount(s, sp);
 
+  /// Swiggy / Zomato bills (not part of counter cash).
+  static ReportTable onlineSaleReport(AppStore s, DateSpan sp) {
+    final l = _sales(s, sp).where((v) => s.isOnlineOrder(v.partyId)).toList();
+    return ReportTable(
+      ['No', 'Date', 'App', 'Items', 'Amount'],
+      [
+        for (final v in l)
+          [
+            voucherNo(v, s.settings),
+            _dt(v.dateTime),
+            v.partyName,
+            v.lines.map((x) => '${x.name} x ${x.qty}').join(', '),
+            _m(v.totals.total)
+          ]
+      ],
+      total: ['Total (${l.length})', '', '', '', _m(l.fold(0, (a, v) => a + v.totals.total))],
+    );
+  }
+
   static String _m(int p) => money(p);
   static List<Sale> _sales(AppStore s, DateSpan sp, [VKind k = VKind.sale]) => s.vouchers
       .where((v) => v.kind == k && v.counts && sp.has(v.dateTime))
@@ -302,7 +321,11 @@ class ReportsPage extends StatelessWidget {
         e[1] += l.amount;
       }
     }
-    final keys = m.keys.toList()..sort((a, b) => m[b]![1].compareTo(m[a]![1]));
+    // Same order as Inventory → Arrange; items not in the menu go last.
+    final ordered = s.orderedItems(s.items);
+    final pos = {for (var i = 0; i < ordered.length; i++) ordered[i].name: i};
+    final keys = m.keys.toList()
+      ..sort((a, b) => (pos[a] ?? 1 << 30).compareTo(pos[b] ?? 1 << 30));
     return ReportTable(['Item', 'Qty', 'Amount'], [for (final k in keys) [k, '${m[k]![0]}', _m(m[k]![1])]],
         total: ['Total', '${m.values.fold(0, (a, e) => a + e[0])}', _m(m.values.fold(0, (a, e) => a + e[1]))]);
   }
@@ -347,7 +370,7 @@ class ReportsPage extends StatelessWidget {
     final days = m.keys.toList()..sort((a, b) => b.compareTo(a));
     int col(int i) => m.values.fold(0, (a, e) => a + e[i]);
     return ReportTable(
-      ['Date', 'Bills', 'Cash', 'UPI', 'Due', 'Total'],
+      ['Date', 'Bills', 'Cash', 'P.P', 'Due', 'Total'],
       [
         for (final d in days)
           [fmtDate(d), '${m[d]![0]}', _m(m[d]![1]), _m(m[d]![2]), _m(m[d]![3]), _m(m[d]![4])]

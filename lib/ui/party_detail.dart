@@ -97,6 +97,7 @@ class PartyDetailPage extends StatelessWidget {
       appBar: AppBar(
         title: Text(p.name),
         actions: [
+          if (store.isOwner)
           IconButton(
             tooltip: 'Edit party',
             icon: const Icon(Icons.edit_outlined),

@@ -17,11 +17,8 @@ class KotSlip {
   DateTime get doneAt => DateTime.fromMillisecondsSinceEpoch(kots.last.doneAt);
 }
 
-/// "TABLE NO.1" from "Table 1"; other labels in capitals.
-String slipTitle(String label) {
-  final m = RegExp(r'^Table (.+)$').firstMatch(label);
-  return m != null ? 'TABLE NO.${m.group(1)!.toUpperCase()}' : label.toUpperCase();
-}
+/// Slip header: the party / table name in capitals (TABLE 1, PARCEL 1).
+String slipTitle(String label) => label.toUpperCase();
 
 String slipStamp(DateTime d) =>
     '${two(d.day)}/${two(d.month)}/${d.year}, ${d.hour % 12 == 0 ? 12 : d.hour % 12}:${two(d.minute)} ${d.hour < 12 ? 'AM' : 'PM'}';
@@ -29,7 +26,9 @@ String slipStamp(DateTime d) =>
 /// Kitchen screen (KOT mode): white slips that update live,
 /// one per table, with DONE / Undo and a beep for new orders.
 class KitchenPage extends StatefulWidget {
-  const KitchenPage({super.key});
+  /// true when opened from the bottom KOT tab (not the kitchen-only KOT mode).
+  final bool tab;
+  const KitchenPage({super.key, this.tab = false});
   @override
   State<KitchenPage> createState() => _KitchenPageState();
 }
@@ -93,8 +92,23 @@ class _KitchenPageState extends State<KitchenPage> {
     return Scaffold(
       backgroundColor: const Color(0xFFE9E9EF),
       appBar: EzoBar(
-        title: 'Kitchen (KOT mode)',
+        title: widget.tab ? 'KOT' : 'Kitchen (KOT mode)',
+        onBack: widget.tab ? () => goBack() : null,
         actions: [
+          if (widget.tab)
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              icon: const Icon(Icons.fullscreen),
+              label: const Text('KOT mode'),
+              onPressed: () async {
+                if (await confirm(context, 'Turn on KOT mode?',
+                    'This phone becomes the kitchen screen only. Exit any time from its top bar.',
+                    yes: 'Turn on')) {
+                  await store.setFlag('kotMode', true);
+                }
+              },
+            )
+          else
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: Colors.white),
             icon: const Icon(Icons.logout),
@@ -121,33 +135,34 @@ class _KitchenPageState extends State<KitchenPage> {
           child: list.isEmpty
               ? EmptyState(Icons.soup_kitchen_outlined,
                   _tab == 0 ? 'No pending orders. New KOTs appear here.' : 'Nothing done yet today')
-              : LayoutBuilder(builder: (context, c) {
-                  final cols = c.maxWidth < 700 ? 2 : (c.maxWidth / 300).floor();
-                  final w = (c.maxWidth - 12 * (cols + 1)) / cols;
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 30),
-                    child: Wrap(spacing: 12, runSpacing: 12, children: [
-                      for (final s in list)
-                        SizedBox(
-                          width: w,
-                          child: _SlipCard(
-                            slip: s,
-                            done: _tab == 1,
-                            onDone: () async {
-                              for (final k in s.kots) {
-                                await store.setKotDone(k, true);
-                              }
-                            },
-                            onUndo: () async {
-                              for (final k in s.kots) {
-                                await store.setKotDone(k, false);
-                              }
-                            },
-                          ),
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 30),
+                  itemCount: list.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final s = list[i];
+                    return Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: _SlipCard(
+                          number: i + 1,
+                          slip: s,
+                          done: _tab == 1,
+                          onDone: () async {
+                            for (final k in s.kots) {
+                              await store.setKotDone(k, true);
+                            }
+                          },
+                          onUndo: () async {
+                            for (final k in s.kots) {
+                              await store.setKotDone(k, false);
+                            }
+                          },
                         ),
-                    ]),
-                  );
-                }),
+                      ),
+                    );
+                  },
+                ),
         ),
       ]),
     );
@@ -155,12 +170,17 @@ class _KitchenPageState extends State<KitchenPage> {
 }
 
 class _SlipCard extends StatelessWidget {
+  final int number;
   final KotSlip slip;
   final bool done;
   final VoidCallback onDone;
   final VoidCallback onUndo;
   const _SlipCard(
-      {required this.slip, required this.done, required this.onDone, required this.onUndo});
+      {required this.number,
+      required this.slip,
+      required this.done,
+      required this.onDone,
+      required this.onUndo});
 
   @override
   Widget build(BuildContext context) {
@@ -173,8 +193,19 @@ class _SlipCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(slipTitle(slip.label),
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+          Row(children: [
+            CircleAvatar(
+              radius: 13,
+              backgroundColor: done ? Colors.grey : Ezo.purple,
+              child: Text('$number',
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(slipTitle(slip.label),
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+            ),
+          ]),
           Text(slipStamp(slip.first), style: const TextStyle(fontSize: 12, color: Colors.black54)),
           if (!done)
             Text(mins < 1 ? 'just now' : '$mins min ago',

@@ -7,7 +7,6 @@ import '../data/store.dart';
 import 'billing_page.dart';
 import 'cloud_page.dart';
 import 'devices_page.dart';
-import 'greetings_page.dart';
 import 'dashboard_page.dart';
 import 'expenses_page.dart';
 import 'items_page.dart';
@@ -18,7 +17,8 @@ import 'payments_page.dart';
 import 'reports_home.dart';
 import 'sales_page.dart';
 import 'settings_page.dart';
-import 'tables_page.dart';
+import 'select_party_page.dart';
+import 'star_page.dart';
 import 'theme.dart';
 
 enum Dest {
@@ -37,6 +37,7 @@ enum Dest {
   parties,
   kots,
   settings,
+  kitchen,
 }
 
 /// Current screen. Any page can switch screens with `currentDest.value = ...`.
@@ -116,6 +117,22 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    final c = cloudSync;
+    if (c == null) return _shell(context);
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        // The app can't be used without logging in.
+        if (c.available && !c.authReady) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
+        if (c.available && c.user == null) return const CloudPage(gate: true);
+        return _shell(context);
+      },
+    );
+  }
+
+  Widget _shell(BuildContext context) {
     final wide = isWide(context);
     return ValueListenableBuilder<Dest>(
       valueListenable: currentDest,
@@ -131,7 +148,7 @@ class _ShellState extends State<Shell> {
         final page = switch (dest) {
           Dest.dashboard => const DashboardPage(),
           Dest.reports => const ReportsPage(),
-          Dest.tables => const TablesPage(),
+          Dest.tables => const SelectPartyPage(asTab: true),
           Dest.newBill => const BillingPage(),
           Dest.sales => const VoucherListPage(kind: VKind.sale, key: ValueKey('sale')),
           Dest.purchases =>
@@ -146,6 +163,7 @@ class _ShellState extends State<Shell> {
           Dest.parties => const PartiesPage(),
           Dest.kots => const KotsPage(),
           Dest.settings => const SettingsPage(),
+          Dest.kitchen => const KitchenPage(tab: true),
         };
         const tabs = [Dest.dashboard, Dest.parties, Dest.items, Dest.settings];
         final tabIndex = tabs.indexOf(dest);
@@ -487,39 +505,25 @@ class SideMenu extends StatelessWidget {
           div,
           group('3. Sale List', Icons.receipt_long_outlined, [
             sub('Sale List', () => go(Dest.sales)),
-            sub('New Sale Invoice', () => go(Dest.newBill)),
-            sub('Tables (Dine-in)', () => go(Dest.tables)),
+            sub('New Sale Invoice', () => go(Dest.tables)),
           ]),
-          if (manage)
-            group('4. Purchase List', Icons.add_shopping_cart, [
-              sub('Purchase List', () => go(Dest.purchases)),
-              sub('New Purchase', () => push((_) => const BillingPage(kind: VKind.purchase))),
-            ]),
-          entry('5. Estimate List', Icons.calculate_outlined, Dest.estimates),
-          entry('6. Order List', Icons.add_shopping_cart_outlined, Dest.orders),
-          div,
-          if (manage) entry('7. Expense List', Icons.currency_rupee, Dest.expenses),
-          entry('8. Money In List', Icons.download, Dest.moneyIn),
-          if (manage) entry('9. Money Out List', Icons.upload, Dest.moneyOut),
-          div,
-          entry('10. Item List', Icons.category_outlined, Dest.items),
-          entry('11. Party List', Icons.person_outline, Dest.parties),
-          entry('12. Kot List', Icons.print_outlined, Dest.kots),
-          if (store.isOwner)
-            item('13. Staff List', Icons.support_agent, () => push((_) =>
-                cloudSync?.connected == true ? const StaffPage() : const CloudPage())),
-          div,
-          if (manage) item('14. Greetings', Icons.mobile_screen_share_outlined, () => push((_) => const GreetingsPage())),
-          if (store.isOwner)
-            item('15. Active Devices', Icons.format_list_bulleted, () => push((_) => const DevicesPage())),
-          entry('16. Tables', Icons.table_restaurant_outlined, Dest.tables,
+          entry('4. Kot List', Icons.print_outlined, Dest.kots,
               trailing: open > 0
                   ? CircleAvatar(
                       radius: 12,
-                      backgroundColor: Ezo.purple,
+                      backgroundColor: Colors.red,
                       child: Text('$open', style: const TextStyle(color: Colors.white, fontSize: 12)))
                   : null),
-          entry('17. Settings', Icons.settings_outlined, Dest.settings),
+          entry('5. Item List', Icons.category_outlined, Dest.items),
+          entry('6. Party List', Icons.person_outline, Dest.parties),
+          div,
+          if (store.isOwner)
+            item('7. Staff List', Icons.support_agent, () => push((_) =>
+                cloudSync?.connected == true ? const StaffPage() : const CloudPage())),
+          if (store.isOwner)
+            item('8. Active Devices', Icons.format_list_bulleted, () => push((_) => const DevicesPage())),
+          item('9. Star the Bill/KOT', Icons.star_outline, () => push((_) => const StarPage())),
+          entry('10. Settings', Icons.settings_outlined, Dest.settings),
           const SizedBox(height: 32),
         ],
       ),

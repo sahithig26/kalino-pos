@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/models.dart';
 import '../data/store.dart';
@@ -25,6 +26,9 @@ class BillDraft extends ChangeNotifier {
   int? cashAmt; // cash part typed when not fully received
   double? discPct; // discount typed as % (recomputed as items change)
   final Map<String, int> sentQty = {}; // quick bill: qty already sent to kitchen
+  /// Held table: qty already sent to the kitchen can't be removed.
+  final Map<String, int> locked = {};
+  int lockedOf(String itemId) => locked[itemId] ?? 0;
   int generation = 0; // bumps on clear so text boxes reset
 
   BillDraft();
@@ -49,6 +53,7 @@ class BillDraft extends ChangeNotifier {
 
   BillDraft.fromTable(TableOrder t) {
     lines.addAll(t.lines.map((l) => l.copy()));
+    locked.addAll(t.sent);
     partyId = t.partyId;
     note = t.note;
     table = t.table;
@@ -112,6 +117,7 @@ class BillDraft extends ChangeNotifier {
   void change(String itemId, int delta) {
     final idx = lines.indexWhere((l) => l.itemId == itemId);
     if (idx < 0) return;
+    if (lines[idx].qty + delta < lockedOf(itemId)) return; // already sent to kitchen
     lines[idx].qty += delta;
     if (lines[idx].qty <= 0) lines.removeAt(idx);
     notifyListeners();
@@ -120,6 +126,7 @@ class BillDraft extends ChangeNotifier {
   void setLine(String itemId, int qty, int price) {
     final idx = lines.indexWhere((l) => l.itemId == itemId);
     if (idx < 0) return;
+    if (qty < lockedOf(itemId)) qty = lockedOf(itemId); // already sent to kitchen
     if (qty <= 0) {
       lines.removeAt(idx);
     } else {
@@ -311,7 +318,7 @@ class _BillingPageState extends State<BillingPage> {
 
   String get _title => switch (mode) {
         BillMode.quick => 'Select Items',
-        BillMode.table => 'Table ${widget.table!.table}',
+        BillMode.table => _store?.orderLabel(widget.table!.table) ?? 'Table',
         BillMode.edit => 'Edit ${kind.label} #${widget.editing!.no}',
         BillMode.newVoucher => 'New ${kind.label}',
       };
@@ -338,7 +345,11 @@ class _BillingPageState extends State<BillingPage> {
           if (draft.lines.isEmpty) return;
           if (await confirm(context, 'Clear bill?', 'Remove all items from this bill?')) {
             if (mode == BillMode.table) {
-              draft.lines.clear();
+              // Items already sent to the kitchen stay.
+              draft.lines.removeWhere((l) => draft.lockedOf(l.itemId) == 0);
+              for (final l in draft.lines) {
+                l.qty = draft.lockedOf(l.itemId);
+              }
               draft.touch();
             } else {
               draft.clear();
@@ -462,7 +473,7 @@ class _BillingPageState extends State<BillingPage> {
       final best = _bestSellers(store, all);
       if (best.isNotEmpty) sections[_best] = best;
       for (final c in store.categories) {
-        final l = all.where((i) => i.category == c).toList();
+        final l = store.orderedItems(all.where((i) => i.category == c));
         if (l.isNotEmpty) sections[c] = l;
       }
     }
@@ -674,7 +685,7 @@ class _BillingPageState extends State<BillingPage> {
                   if (_hasPayment && !online) ...[
                     const SizedBox(height: 4),
                     Row(children: [
-                      _pill('UPI', PayMode.upi, upi > 0),
+                      _pill('P.P', PayMode.upi, upi > 0),
                       SizedBox(
                         width: 64,
                         child: TextField(
@@ -868,7 +879,9 @@ class _BillingPageState extends State<BillingPage> {
       t.lines = draft.lines.map((l) => l.copy()).toList();
       t.partyId = draft.partyId;
       t.note = draft.note;
-      kot = await store.addKot(name == 'Hold $n' ? name : 'Table $name', draft.unsent, note: draft.note);
+      kot = store.isOnlineOrder(draft.partyId)
+          ? null
+          : await store.addKot(store.orderLabel(name), draft.unsent, note: draft.note);
       t.sent = {for (final l in t.lines) l.itemId: l.qty};
       await store.saveTable(t);
       draft.clear();
@@ -878,13 +891,13 @@ class _BillingPageState extends State<BillingPage> {
     toast(context, kot == null ? msg : '$msg  •  KOT ${kot.no} sent');
     if (kot != null && _printOn) await PrintService.printKot(context, kot, store.settings);
     if (!mounted) return;
-    // HOLD takes you back to the home page for the next sale.
+    // HOLD takes you back to the tables (party) list.
     if (mode == BillMode.table) Navigator.of(context).pop();
-    currentDest.value = Dest.dashboard;
+    currentDest.value = Dest.tables;
   }
 
   String _kotLabel() {
-    if (mode == BillMode.table) return 'Table ${widget.table!.table}';
+    if (mode == BillMode.table) return _store!.orderLabel(widget.table!.table);
     if (draft.table.isNotEmpty) return 'Table ${draft.table}';
     return draft.orderType == OrderType.dineIn ? 'Counter' : draft.orderType.label;
   }
@@ -920,8 +933,9 @@ class _BillingPageState extends State<BillingPage> {
         discount: draft.discount,
         mode: payMode,
         orderType: isTable ? OrderType.dineIn : draft.orderType,
+        // Party tables: the party name is the table, so no separate table no.
         table: isTable
-            ? widget.table!.table
+            ? (store.partyById(widget.table!.table) != null ? '' : widget.table!.table)
             : (draft.orderType == OrderType.dineIn ? draft.table.trim() : ''),
         note: draft.note.trim(),
         refNo: draft.refNo.trim(),
@@ -933,11 +947,12 @@ class _BillingPageState extends State<BillingPage> {
 
       // Kitchen ticket for items not yet sent.
       Kot? kot;
+      final noKot = store.isOnlineOrder(draft.partyId); // Swiggy/Zomato: no KOT
       if (isTable) {
         final t = widget.table!;
-        kot = await store.addKot('Table ${t.table}', t.unsent, note: t.note);
+        if (!noKot) kot = await store.addKot(_kotLabel(), t.unsent, note: t.note);
         await store.closeTable(t);
-      } else if (mode == BillMode.quick) {
+      } else if (mode == BillMode.quick && !noKot) {
         kot = await store.addKot(_kotLabel(), draft.unsent, note: draft.note);
       }
 
@@ -1032,14 +1047,29 @@ class _ItemCard extends StatelessWidget {
     return Material(
       color: on ? _red : Colors.white,
       child: InkWell(
-        onTap: () => draft.add(item, purchase: purchase),
-        onLongPress: on ? () => draft.change(item.id, -1) : null,
+        onTap: () {
+          SystemSound.play(SystemSoundType.click);
+          HapticFeedback.selectionClick();
+          draft.add(item, purchase: purchase);
+        },
+        onLongPress: on && qty > draft.lockedOf(item.id) ? () => draft.change(item.id, -1) : null,
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: Column(children: [
             Stack(children: [
               ItemThumb(item, size: imgSize),
-              if (on)
+              if (on && draft.lockedOf(item.id) > 0)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    color: Colors.black54,
+                    child: Text('${draft.lockedOf(item.id)} sent',
+                        style: const TextStyle(color: Colors.white, fontSize: 10)),
+                  ),
+                )
+              else if (on)
                 Positioned(
                   right: 0,
                   top: 0,
@@ -1213,36 +1243,38 @@ class _CartPanelState extends State<CartPanel> {
               onChanged: (v) => d.refNo = v,
             ),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: DropdownButtonFormField<String?>(
-                isExpanded: true,
-                initialValue: parties.any((p) => p.id == d.partyId) ? d.partyId : null,
-                key: ValueKey('party${d.partyId}'),
-                decoration: ezoField(''),
-                hint: Text(kind == VKind.purchase ? 'Select supplier' : 'Walk-in customer'),
-                items: [
-                  DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text(kind == VKind.purchase ? 'No supplier' : 'Walk-in customer')),
-                  for (final p in parties)
-                    DropdownMenuItem<String?>(
-                        value: p.id,
-                        child: Text(p.phone.isEmpty ? p.name : '${p.name}  (${p.phone})')),
-                ],
-                onChanged: (v) => v == null ? d.set(clearParty: true) : d.set(party: v),
+          if (isTable && store.partyById(widget.page.table!.table) != null)
+            Text('Party: ${store.orderLabel(widget.page.table!.table).toUpperCase()}',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))
+          else
+            Row(children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: parties.any((p) => p.id == d.partyId) ? d.partyId : null,
+                  key: ValueKey('party${d.partyId}'),
+                  decoration: ezoField(''),
+                  hint: Text(kind == VKind.purchase ? 'Select supplier' : 'Select party'),
+                  items: [
+                    for (final p in parties)
+                      DropdownMenuItem<String>(value: p.id, child: Text(p.name)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) d.set(party: v);
+                  },
+                ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Add party',
-              icon: const Icon(Icons.person_add_alt, size: 28),
-              onPressed: () async {
-                final p = await Navigator.of(context).push<Party>(
-                    MaterialPageRoute(builder: (_) => PartyFormPage(initialType: wantType)));
-                if (p != null) d.set(party: p.id);
-              },
-            ),
-          ]),
+              if (store.isOwner)
+                IconButton(
+                  tooltip: 'Add party',
+                  icon: const Icon(Icons.person_add_alt, size: 26),
+                  onPressed: () async {
+                    final p = await Navigator.of(context).push<Party>(
+                        MaterialPageRoute(builder: (_) => PartyFormPage(initialType: wantType)));
+                    if (p != null) d.set(party: p.id);
+                  },
+                ),
+            ]),
           const SizedBox(height: 12),
           const Text('ITEMS', style: TextStyle(color: Ezo.purple, fontWeight: FontWeight.w700)),
           if (d.lines.isEmpty)

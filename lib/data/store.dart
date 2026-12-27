@@ -366,6 +366,42 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Owner only: removes a bill completely (kept 30 days in the recycle bin).
+  Future<void> deleteVoucher(Sale v) async {
+    if (!isOwner) return;
+    await _toBin('sales', v.id, v.toMap(),
+        '${v.kind.label} #${v.no}  ${v.partyName}  ${money(v.totals.total)}');
+    vouchers.removeWhere((x) => x.id == v.id);
+    await _salesStore.record(v.id).delete(_db);
+    _remove('sales', v.id);
+    notifyListeners();
+  }
+
+  /// Owner only: removes a KOT (kept 30 days in the recycle bin).
+  Future<void> deleteKot(Kot k) async {
+    if (!isOwner) return;
+    await _toBin('kots', k.id, k.toMap(), 'KOT #${k.no}  ${k.label}');
+    kots.removeWhere((x) => x.id == k.id);
+    await _kotsStore.record(k.id).delete(_db);
+    _remove('kots', k.id);
+    notifyListeners();
+  }
+
+  /// Star / unstar a bill so the owner can check it later.
+  Future<void> setVoucherStar(Sale v, bool on) async {
+    v.starred = on;
+    await _salesStore.record(v.id).put(_db, v.toMap());
+    _push('sales', v.id, v.toMap());
+    notifyListeners();
+  }
+
+  Future<void> setKotStar(Kot k, bool on) async {
+    k.starred = on;
+    await _kotsStore.record(k.id).put(_db, k.toMap());
+    _push('kots', k.id, k.toMap());
+    notifyListeners();
+  }
+
   /// Undo a cancel.
   Future<void> uncancelVoucher(Sale v) async {
     v.cancelled = false;
@@ -477,7 +513,7 @@ class AppStore extends ChangeNotifier {
       startedAt: t.startedAt,
       lines: t.lines.map((l) => l.copy()).toList(),
       sent: Map.of(t.sent),
-      partyId: t.partyId,
+      partyId: partyById(to) != null ? to : t.partyId,
       note: t.note,
     );
     await saveTable(moved);
@@ -488,6 +524,7 @@ class AppStore extends ChangeNotifier {
   /// Split: move [qty] of some items to another table (empty or running).
   Future<void> splitTable(TableOrder t, Map<String, int> qty, String to) async {
     final dest = startTable(to);
+    if (partyById(to) != null) dest.partyId ??= to;
     for (final e in qty.entries) {
       if (e.value <= 0) continue;
       final i = t.lines.indexWhere((l) => l.itemId == e.key);
@@ -591,15 +628,19 @@ class AppStore extends ChangeNotifier {
 
   int biryaniIn(DateTime day) => settings.biryaniIn[dayKey(day)] ?? 0;
 
-  /// Biryanis sold in [from]..[to] using each item's biryani count.
+  /// Biryanis gone out in [from]..[to], using each item's biryani count:
+  /// everything sent to the kitchen (KOTs) plus online-app bills (no KOT).
   int biryaniOut(DateTime from, DateTime to) {
+    bool inRange(DateTime t) => !t.isBefore(from) && t.isBefore(to);
+    int count(List<SaleLine> lines) =>
+        lines.fold(0, (n, l) => n + l.qty * (itemById(l.itemId)?.biryaniCount ?? 0));
     var n = 0;
+    for (final k in kots) {
+      if (inRange(k.dateTime)) n += count(k.lines);
+    }
     for (final v in vouchers) {
-      if (v.kind != VKind.sale || !v.counts) continue;
-      final t = v.dateTime;
-      if (t.isBefore(from) || !t.isBefore(to)) continue;
-      for (final l in v.lines) {
-        n += l.qty * (itemById(l.itemId)?.biryaniCount ?? 0);
+      if (v.kind == VKind.sale && v.counts && inRange(v.dateTime) && isOnlineOrder(v.partyId)) {
+        n += count(v.lines);
       }
     }
     return n;
@@ -617,14 +658,52 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Sends new items of a table to the kitchen.
+  /// Name shown for an open order: the party (table) name, else "Table 3" / "Hold 1".
+  String orderLabel(String key) =>
+      partyById(key)?.name ?? (int.tryParse(key) != null ? 'Table $key' : key);
+
+  /// Online-app parties (Swiggy/Zomato) get no kitchen ticket.
+  bool isOnlineOrder(String? partyId) => partyId != null && partyById(partyId)?.online == true;
+
   Future<Kot?> sendTableKot(TableOrder t) async {
-    final kot = await addKot('Table ${t.table}', t.unsent, note: t.note);
-    if (kot != null) {
-      t.sent = {for (final l in t.lines) l.itemId: l.qty};
-      await saveTable(t);
-    }
+    final kot = isOnlineOrder(t.partyId ?? t.table)
+        ? null
+        : await addKot(orderLabel(t.table), t.unsent, note: t.note);
+    t.sent = {for (final l in t.lines) l.itemId: l.qty};
+    await saveTable(t);
     return kot;
   }
+
+  /// Parties in the owner's chosen order (Arrange), then the rest by name.
+  List<Party> orderedParties(Iterable<Party> list) {
+    final pos = {for (var i = 0; i < settings.partyOrder.length; i++) settings.partyOrder[i]: i};
+    final l = list.toList()
+      ..sort((a, b) {
+        final pa = pos[a.id], pb = pos[b.id];
+        if (pa != null && pb != null) return pa.compareTo(pb);
+        if (pa != null) return -1;
+        if (pb != null) return 1;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    return l;
+  }
+
+  /// Items in the owner's chosen order (Arrange), then the rest by name.
+  List<Item> orderedItems(Iterable<Item> list) {
+    final pos = {for (var i = 0; i < settings.itemOrder.length; i++) settings.itemOrder[i]: i};
+    final l = list.toList()
+      ..sort((a, b) {
+        final pa = pos[a.id], pb = pos[b.id];
+        if (pa != null && pb != null) return pa.compareTo(pb);
+        if (pa != null) return -1;
+        if (pb != null) return 1;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    return l;
+  }
+
+  Future<void> setPartyOrder(List<String> ids) async => saveSettings(settings.copy()..partyOrder = ids);
+  Future<void> setItemOrder(List<String> ids) async => saveSettings(settings.copy()..itemOrder = ids);
 
   // ================================================================ Payments
   List<Payment> paymentsOf(PayDir d) => payments.where((p) => p.dir == d).toList();

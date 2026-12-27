@@ -118,13 +118,6 @@ class _PartyFormPageState extends State<PartyFormPage> {
                 validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a name' : null,
               ),
               const SizedBox(height: 18),
-              TextFormField(
-                controller: _phone,
-                keyboardType: TextInputType.phone,
-                style: const TextStyle(fontSize: 19),
-                decoration: ezoField('Phone Number'),
-              ),
-              const SizedBox(height: 18),
               DropdownButtonFormField<String>(
                 key: ValueKey('cat$_category${cats.length}'),
                 initialValue: _category.isEmpty ? null : _category,

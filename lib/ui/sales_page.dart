@@ -112,7 +112,7 @@ class _VoucherListPageState extends State<VoucherListPage> {
   VKind get kind => widget.kind;
 
   void _new() {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => SelectPartyPage(kind: kind)));
+    currentDest.value = Dest.tables;
   }
 
   @override
@@ -477,7 +477,7 @@ class SaleDetailPage extends StatelessWidget {
     // Always show the latest saved version (after edits).
     final v = store.voucherById(sale.id) ?? sale;
     final party = store.partyById(v.partyId);
-    final canEdit = store.canManage && !v.cancelled && v.convertedTo == null;
+    final canEdit = store.isOwner && !v.cancelled && v.convertedTo == null;
     final canConvert =
         !v.cancelled && v.convertedTo == null && (v.kind == VKind.estimate || v.kind == VKind.order);
 
@@ -492,24 +492,27 @@ class SaleDetailPage extends StatelessWidget {
               onPressed: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => BillingPage(editing: v))),
             ),
-          PopupMenuButton<String>(
-            onSelected: (x) async {
-              if (x == 'whatsapp') {
-                await openWhatsApp(party?.phone ?? '', receiptText(v, st));
-              } else if (x == 'cancel' &&
-                  await confirm(context, 'Cancel ${v.kind.label.toLowerCase()}?',
-                      'It stays in the list but is not counted anywhere.',
-                      yes: 'Cancel it')) {
-                await store.cancelVoucher(v);
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'whatsapp', child: Text('Send on WhatsApp')),
-              if (!v.cancelled && store.canManage)
-                PopupMenuItem(
-                    value: 'cancel', child: Text('Cancel ${v.kind.label.toLowerCase()}')),
-            ],
+          IconButton(
+            tooltip: v.starred ? 'Remove star' : 'Star for owner to check',
+            icon: Icon(v.starred ? Icons.star : Icons.star_border, color: Colors.amber),
+            onPressed: () => store.setVoucherStar(v, !v.starred),
           ),
+          if (store.isOwner)
+            IconButton(
+              tooltip: 'Delete bill',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (await confirm(
+                    context,
+                    'Delete ${v.kind.label.toLowerCase()} #${v.no}?',
+                    'It is removed from sales and reports. You can restore it from the '
+                        'recycle bin (Settings) for 30 days.',
+                    yes: 'Delete')) {
+                  await store.deleteVoucher(v);
+                  if (context.mounted) Navigator.of(context).pop();
+                }
+              },
+            ),
         ],
       ),
       body: ListView(
@@ -530,13 +533,13 @@ class SaleDetailPage extends StatelessWidget {
                 label: const Text('Convert to Sale Bill'),
               ),
             ),
-          if (v.cancelled && store.canManage)
+          if (v.cancelled && store.isOwner)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: OutlinedButton.icon(
                 onPressed: () => store.uncancelVoucher(v),
                 icon: const Icon(Icons.undo),
-                label: const Text('Undo cancel'),
+                label: const Text('Undo old cancel'),
               ),
             ),
           if (v.convertedTo != null)

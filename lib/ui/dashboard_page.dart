@@ -52,6 +52,13 @@ class _DashboardPageState extends State<DashboardPage> {
     bool isOnline(Sale v) => v.partyId != null && store.partyById(v.partyId)?.online == true;
     final todayOnline =
         todaySales.where(isOnline).fold<int>(0, (a, v) => a + v.totals.total);
+    final monthStart = DateTime(DateTime.now().year, DateTime.now().month);
+    final monthOnlineSales = store.vouchers
+        .where((v) =>
+            v.kind == VKind.sale && v.counts && !v.dateTime.isBefore(monthStart) && isOnline(v))
+        .toList();
+    final monthOnline = monthOnlineSales.fold<int>(0, (a, v) => a + v.totals.total);
+    final monthOnlineCount = monthOnlineSales.length;
     final todayDiscount = todaySales.fold<int>(0, (a, v) => a + v.totals.discount);
     final discountBills = todaySales.where((v) => v.totals.discount > 0).length;
     final itemQty = todaySales.fold<int>(0, (a, v) => a + v.lines.fold<int>(0, (b, l) => b + l.qty));
@@ -69,11 +76,24 @@ class _DashboardPageState extends State<DashboardPage> {
       body: Stack(children: [
         ListView(padding: const EdgeInsets.only(bottom: 170), children: [
           SyncStrip(
-            trailing: GestureDetector(
-              onTap: () => setState(() => _hide = !_hide),
-              child: Text(_hide ? 'Show' : 'Hide',
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
-            ),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              // KOT mode on/off for this phone (kitchen screen).
+              const Text('KOT', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              Transform.scale(
+                scale: .8,
+                child: Switch(
+                  value: store.flag('kotMode') == true,
+                  activeThumbColor: Ezo.purple,
+                  onChanged: (v) => store.setFlag('kotMode', v),
+                ),
+              ),
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () => setState(() => _hide = !_hide),
+                child: Text(_hide ? 'Show' : 'Hide',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+              ),
+            ]),
           ),
           if (cloudSync?.available == true && cloudSync?.user == null)
             _notice(Icons.cloud_off, 'Cloud backup is OFF on this device. Tap to sign in.',
@@ -91,23 +111,33 @@ class _DashboardPageState extends State<DashboardPage> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               children: [
-                if (store.canManage)
-                  _TopCard(
-                    title: 'Reports',
-                    value: 'Check Reports',
-                    border: Ezo.cyan,
-                    onTap: () => currentDest.value = Dest.reports,
-                  ),
                 _TopCard(
                   title: 'Sale Today',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(todays)}',
+                  value: _hide ? '₹ ****' : '₹ ${_amt(todays - todayOnline)}',
                   sub: _hide
-                      ? 'Cash **** · UPI ****'
-                      : 'Cash ${_amt(todayCash)} · UPI ${_amt(todayUpi)}'
-                          '${todayOnline > 0 ? '\nOnline ${_amt(todayOnline)}' : ''}',
+                      ? 'Cash **** · P.P ****'
+                      : 'Cash ${_amt(todayCash)} · P.P ${_amt(todayUpi)}',
                   border: Ezo.purple,
                   width: 190,
                   onTap: () => currentDest.value = Dest.sales,
+                ),
+                _TopCard(
+                  title: 'Swiggy Sale Today',
+                  value: _hide ? '₹ ****' : '₹ ${_amt(todayOnline)}',
+                  sub: '${todaySales.where(isOnline).length} orders · not in counter',
+                  border: const Color(0xFFFF7A00),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const SimpleReportPage(
+                          title: 'Swiggy / Online Sale', builder: ReportsPage.onlineSaleReport))),
+                ),
+                _TopCard(
+                  title: 'Swiggy This Month',
+                  value: _hide ? '₹ ****' : '₹ ${_amt(monthOnline)}',
+                  sub: '$monthOnlineCount orders this month',
+                  border: const Color(0xFFFF7A00),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const SimpleReportPage(
+                          title: 'Swiggy / Online Sale', builder: ReportsPage.onlineSaleReport))),
                 ),
                 _TopCard(
                   title: 'KOT List Sale',
@@ -213,8 +243,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 elevation: 4,
                 child: InkWell(
                   customBorder: const StadiumBorder(),
-                  onTap: () => Navigator.of(context)
-                      .push(MaterialPageRoute(builder: (_) => const SelectPartyPage())),
+                  onTap: () => currentDest.value = Dest.tables,
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 26, vertical: 14),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -323,19 +352,15 @@ class _DashboardPageState extends State<DashboardPage> {
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
     }
 
-    const green = Color(0xFF16A34A), red = Color(0xFFEF4444);
+    const green = Color(0xFF16A34A);
     final rows = <(IconData, Color, String, VoidCallback)>[
-      (Icons.receipt_outlined, green, 'Sale', () => go(const SelectPartyPage())),
-      (Icons.request_quote_outlined, green, 'Estimate', () => go(const BillingPage(kind: VKind.estimate))),
-      if (store.canManage)
-        (Icons.shopping_bag_outlined, green, 'Purchase', () => go(const BillingPage(kind: VKind.purchase))),
-      (Icons.move_to_inbox_outlined, green, 'Money In', () => go(const PaymentFormPage(dir: PayDir.moneyIn))),
-      if (store.canManage)
-        (Icons.volunteer_activism_outlined, red, 'Expense', () => go(const ExpenseFormPage())),
-      if (store.canManage)
-        (Icons.outbox_outlined, red, 'Money Out', () => go(const PaymentFormPage(dir: PayDir.moneyOut))),
-      (Icons.groups_outlined, Ezo.purple, 'Party', () => go(const PartyFormPage())),
-      if (store.canManage)
+      (Icons.receipt_outlined, green, 'Sale', () {
+        setState(() => _menuOpen = false);
+        currentDest.value = Dest.tables;
+      }),
+      if (store.isOwner)
+        (Icons.groups_outlined, Ezo.purple, 'Party', () => go(const PartyFormPage())),
+      if (store.isOwner)
         (Icons.inventory_2_outlined, Ezo.purple, 'Item', () => go(const ItemFormPage())),
     ];
     return Material(
@@ -621,7 +646,7 @@ class EzoSaleCard extends StatelessWidget {
               if (v.counts) const SizedBox(height: 10),
               if (v.counts)
               Row(children: [
-                payBtn('UPI', PayMode.upi),
+                payBtn('P.P', PayMode.upi),
                 payBtn('CASH', PayMode.cash),
               ]),
             ]),

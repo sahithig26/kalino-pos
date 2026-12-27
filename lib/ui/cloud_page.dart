@@ -7,7 +7,9 @@ import 'widgets.dart';
 
 /// Sign in / join as staff, sync status, device code, staff management.
 class CloudPage extends StatefulWidget {
-  const CloudPage({super.key});
+  /// true when shown at start-up: the app can't be used without logging in.
+  final bool gate;
+  const CloudPage({super.key, this.gate = false});
   @override
   State<CloudPage> createState() => _CloudPageState();
 }
@@ -44,7 +46,10 @@ class _CloudPageState extends State<CloudPage> {
   Widget build(BuildContext context) {
     final cloud = cloudSync;
     return Scaffold(
-      appBar: AppBar(title: const Text('Cloud sync & login')),
+      appBar: AppBar(
+        title: Text(widget.gate ? 'Kalino POS – Login' : 'Cloud sync & login'),
+        automaticallyImplyLeading: !widget.gate,
+      ),
       body: MaxWidth(
         width: 560,
         child: cloud == null || !cloud.available
@@ -68,10 +73,20 @@ class _CloudPageState extends State<CloudPage> {
       _Mode.owner =>
         'Create the OWNER account for your restaurant. Do this only once, on your own phone.',
       _Mode.staff =>
-        'Joining as staff? Ask the owner for an invite code (Settings → Cloud sync → Staff).',
+        'Joining as staff or co-owner? Ask the owner for an invite code (Staff List → Invite).',
     };
     return ListView(padding: const EdgeInsets.all(16), children: [
-      if (cloud.status.startsWith('Your access'))
+      if (widget.gate)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text(
+              'Please log in to use the app.\n'
+              '• Owner: sign in with your owner email and password.\n'
+              '• Staff / co-owner: tap "Join" and enter the invite code from the owner '
+              '(first time only), then sign in next time.',
+              style: TextStyle(fontSize: 13)),
+        ),
+      if (cloud.status.startsWith('Your access') || cloud.status.startsWith('The owner'))
         Card(
           color: Colors.orange.shade50,
           child: Padding(padding: const EdgeInsets.all(12), child: Text(cloud.status)),
@@ -80,7 +95,7 @@ class _CloudPageState extends State<CloudPage> {
         segments: const [
           ButtonSegment(value: _Mode.signIn, label: Text('Sign in')),
           ButtonSegment(value: _Mode.owner, label: Text('New owner')),
-          ButtonSegment(value: _Mode.staff, label: Text('Join as staff')),
+          ButtonSegment(value: _Mode.staff, label: Text('Join')),
         ],
         selected: {_mode},
         showSelectedIcon: false,
@@ -261,7 +276,7 @@ class StaffPage extends StatelessWidget {
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'staff', label: Text('Staff')),
-                ButtonSegment(value: 'manager', label: Text('Manager')),
+                ButtonSegment(value: 'owner', label: Text('Owner')),
               ],
               selected: {role},
               onSelectionChanged: (s) => set(() => role = s.first),
@@ -269,9 +284,9 @@ class StaffPage extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               role == 'staff'
-                  ? 'Staff: bills, tables, KOT, receive payments. No reports, purchases, '
-                      'expenses, editing or deleting.'
-                  : 'Manager: everything except staff, business settings and restoring backups.',
+                  ? 'Staff (up to ${CloudSync.maxStaff}): bills, tables, KOT, star bills. '
+                      'No reports, editing, deleting or reprinting.'
+                  : 'Owner (up to ${CloudSync.maxOwners} including you): full access, can add staff.',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ]),
@@ -326,7 +341,7 @@ class StaffPage extends StatelessWidget {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _invite(context, cloud),
         icon: const Icon(Icons.person_add),
-        label: const Text('Invite staff'),
+        label: const Text('Invite staff / owner'),
       ),
       body: MaxWidth(
         child: ListView(padding: const EdgeInsets.all(12), children: [
@@ -366,8 +381,8 @@ class StaffPage extends StatelessWidget {
                           }
                         },
                         itemBuilder: (_) => [
-                          if (m.role != 'manager')
-                            const PopupMenuItem(value: 'manager', child: Text('Make Manager')),
+                          if (m.role != 'owner')
+                            const PopupMenuItem(value: 'owner', child: Text('Make Owner')),
                           if (m.role != 'staff')
                             const PopupMenuItem(value: 'staff', child: Text('Make Staff')),
                           m.active

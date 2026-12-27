@@ -33,7 +33,7 @@ class DevicesPage extends StatelessWidget {
                       style: TextStyle(color: Colors.grey),
                     ),
                     const SizedBox(height: 8),
-                    for (final d in list) _tile(d, d.id == store.deviceId),
+                    for (final d in list) _tile(context, cloud, d, d.id == store.deviceId, store.isOwner),
                   ]);
                 },
               ),
@@ -41,7 +41,7 @@ class DevicesPage extends StatelessWidget {
     );
   }
 
-  Widget _tile(DeviceInfo d, bool me) {
+  Widget _tile(BuildContext context, CloudSync cloud, DeviceInfo d, bool me, bool owner) {
     final mins = DateTime.now().difference(d.lastSeen).inMinutes;
     final online = mins < 10;
     final ago = mins < 1
@@ -64,10 +64,24 @@ class DevicesPage extends StatelessWidget {
         ].join('  •  ')),
         subtitle: Text('${d.email}  •  ${roleLabel(d.role)}\nLast seen $ago'),
         isThreeLine: true,
-        trailing: Chip(
-          label: Text(online ? 'Online' : 'Offline'),
-          backgroundColor: online ? Colors.green.shade100 : null,
-        ),
+        trailing: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(online ? 'Online' : 'Offline',
+              style: TextStyle(color: online ? Colors.green : Colors.grey, fontSize: 12)),
+          if (owner && !me)
+            InkWell(
+              onTap: () async {
+                if (await confirm(context, 'Remove this device?',
+                    'It frees its place in the list. If it is still in use it will show up again.',
+                    yes: 'Remove')) {
+                  await cloud.removeDevice(d.id);
+                }
+              },
+              child: const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Remove', style: TextStyle(color: Colors.red, fontSize: 12)),
+              ),
+            ),
+        ]),
       ),
     );
   }

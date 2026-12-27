@@ -97,7 +97,7 @@ class _PartiesPageState extends State<PartiesPage> {
                       ..partyCats = [for (final x in store.settings.partyCats) x == c ? n.trim() : x];
                     await store.saveSettings(s);
                   },
-                  onDelete: store.canManage
+                  onDelete: store.isOwner
                       ? () async {
                           if (!await confirm(context, 'Delete category?',
                               'Parties in "$c" will have no category.', yes: 'Delete')) return;
@@ -114,6 +114,7 @@ class _PartiesPageState extends State<PartiesPage> {
               if (cats.isEmpty) const EmptyState(Icons.folder_outlined, 'No party categories yet'),
             ],
         ]),
+        if (store.isOwner)
         Positioned(
           right: 16,
           bottom: 16,
@@ -194,32 +195,13 @@ class PartyCard extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(p.name.toUpperCase(),
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  Text(p.phone.isEmpty ? 'Phone Unavailable' : p.phone,
-                      style: const TextStyle(fontSize: 15, color: Colors.black54)),
-                  const SizedBox(height: 2),
-                  Text(
-                      'Type: ${p.type == PartyType.customer ? 'CUSTOMER' : 'SUPPLIER'}'
-                      '${p.category.isEmpty ? '' : '  •  ${p.category.toUpperCase()}'}',
-                      style: const TextStyle(fontSize: 15, color: Colors.black54)),
+                  if (p.online)
+                    const Text('ONLINE ORDER APP',
+                        style: TextStyle(fontSize: 12, color: Color(0xFFFF7A00))),
                 ]),
               ),
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Row(mainAxisSize: MainAxisSize.min, children: [
-                  _icon(Icons.call_outlined, const Color(0xFFF5A623), () {
-                    if (p.phone.isEmpty) {
-                      toast(context, 'No phone number');
-                    } else {
-                      callPhone(p.phone);
-                    }
-                  }),
-                  _icon(Icons.chat_outlined, const Color(0xFF128C3E), () {
-                    if (p.phone.isEmpty) {
-                      toast(context, 'No phone number');
-                    } else {
-                      openWhatsApp(p.phone, 'Hello ${p.name}, ');
-                    }
-                  }),
                   _icon(p.favourite ? Icons.star : Icons.star_border, const Color(0xFFF5B800), () {
                     p.favourite = !p.favourite;
                     store.saveParty(p);

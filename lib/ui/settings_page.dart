@@ -14,6 +14,7 @@ import 'bin_page.dart';
 import 'cloud_page.dart';
 import '../util/format.dart';
 import 'shell.dart';
+import 'star_page.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -249,6 +250,31 @@ class _SettingsPageState extends State<SettingsPage> {
               onChanged: (v) => setState(() => _s.strictSync = v),
             ),
           ],
+          const _Head('Screen'),
+          const Text('Text size on this phone', style: TextStyle(fontSize: 14)),
+          const SizedBox(height: 6),
+          SegmentedButton<double>(
+            segments: const [
+              ButtonSegment(value: 0.78, label: Text('Small')),
+              ButtonSegment(value: 0.88, label: Text('Medium')),
+              ButtonSegment(value: 1.0, label: Text('Large')),
+            ],
+            selected: {
+              (store.flag('textScale') is num) ? (store.flag('textScale') as num).toDouble() : 0.88
+            },
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => store.setFlag('textScale', v.first),
+          ),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.star_outline, color: Colors.amber),
+            title: const Text('Star the Bill / KOT'),
+            subtitle: const Text('Mark today\'s cancelled or wrong bills and KOTs for the owner'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const StarPage())),
+          ),
           const _Head('Kitchen'),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

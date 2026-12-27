@@ -8,6 +8,7 @@ import '../data/models.dart';
 import '../data/store.dart';
 import '../util/file_save.dart';
 import '../util/format.dart';
+import 'item_tools.dart';
 import 'parties_page.dart' show CategoryRow, EzoFilterBox, askText;
 import 'shell.dart';
 import 'theme.dart';
@@ -48,6 +49,16 @@ class _ItemsPageState extends State<ItemsPage> {
     return AppPage(
       title: _tab == 0 ? 'Item List' : 'Item Categories List',
       actions: [
+        if (store.isOwner)
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert, color: Colors.white),
+            onSelected: (v) => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => v == 'arrange' ? const ArrangeItemsPage() : const BiryaniCountsPage())),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'arrange', child: Text('Arrange items (drag order)')),
+              PopupMenuItem(value: 'biryani', child: Text('Biryani counts')),
+            ],
+          ),
         if (_tab == 0)
           IconButton(
             icon: Icon(_searching ? Icons.close : Icons.search, size: 30),
@@ -88,13 +99,13 @@ class _ItemsPageState extends State<ItemsPage> {
               CategoryRow(
                 name: c,
                 count: store.items.where((i) => i.category == c).length,
-                onEdit: store.canManage
+                onEdit: store.isOwner
                     ? () async {
                         final n = await askText(context, 'Rename category', c);
                         if (n != null) await store.renameItemCategory(c, n);
                       }
                     : null,
-                onDelete: store.canManage && c != 'General'
+                onDelete: store.isOwner && c != 'General'
                     ? () async {
                         if (await confirm(context, 'Delete category?',
                             'Items in "$c" will move to General.', yes: 'Delete')) {
@@ -105,7 +116,7 @@ class _ItemsPageState extends State<ItemsPage> {
               ),
           ],
         ]),
-        if (store.canManage)
+        if (store.isOwner)
           Positioned(
             right: 16,
             bottom: 16,
@@ -168,7 +179,7 @@ class ItemCard extends StatelessWidget {
         shape: RoundedRectangleBorder(
             side: const BorderSide(color: Colors.black38), borderRadius: BorderRadius.circular(6)),
         child: InkWell(
-          onTap: !store.canManage
+          onTap: !store.isOwner
               ? null
               : () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => ItemFormPage(item: i))),
@@ -217,7 +228,7 @@ class ItemCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                if (store.canManage && i.trackStock)
+                if (store.isOwner && i.trackStock)
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Ezo.purple,
