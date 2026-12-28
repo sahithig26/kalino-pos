@@ -375,7 +375,7 @@ class SaleTile extends StatelessWidget {
     final type = sale.kind == VKind.purchase
         ? (sale.refNo.isEmpty ? 'Purchase' : 'Ref ${sale.refNo}')
         : sale.orderType == OrderType.dineIn && sale.table.isNotEmpty
-            ? 'Table ${sale.table}'
+            ? tableText(sale.table)
             : sale.orderType.label;
     final status = sale.cancelled
         ? 'Cancelled'
@@ -505,8 +505,8 @@ class SaleDetailPage extends StatelessWidget {
                 if (await confirm(
                     context,
                     'Delete ${v.kind.label.toLowerCase()} #${v.no}?',
-                    'It is removed from sales and reports. You can restore it from the '
-                        'recycle bin (Settings) for 30 days.',
+                    'The bill and all its KOTs are removed from sales, the KOT list and reports. '
+                        'You can restore it from the recycle bin (Settings) for 30 days.',
                     yes: 'Delete')) {
                   await store.deleteVoucher(v);
                   if (context.mounted) Navigator.of(context).pop();

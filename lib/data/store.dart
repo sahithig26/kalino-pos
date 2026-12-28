@@ -119,8 +119,25 @@ class AppStore extends ChangeNotifier {
 
   int _peek(String key) => _seq[key] ?? 1;
 
+  /// Highest number already used (also by other phones), so a phone that just
+  /// logged in continues the numbering instead of starting again at 1.
+  int _lastUsed(String key) {
+    var n = 0;
+    if (key == 'kot') {
+      for (final k in kots) {
+        if (k.no > n) n = k.no;
+      }
+    } else {
+      for (final v in vouchers) {
+        if (v.kind.name == key && v.dev == deviceCode && v.no > n) n = v.no;
+      }
+    }
+    return n;
+  }
+
   Future<int> _take(String key, DatabaseClient txn) async {
-    final n = _peek(key);
+    final last = _lastUsed(key);
+    final n = _peek(key) > last ? _peek(key) : last + 1;
     _seq[key] = n + 1;
     await _metaStore.record('seq').put(txn, Map<String, Object?>.from(_seq));
     return n;
@@ -224,7 +241,9 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Owner only. Items stay on every phone until the owner deletes them.
   Future<void> deleteItem(String id) async {
+    if (!isOwner) return;
     final it = itemById(id);
     if (it != null) await _toBin('items', id, it.toMap(), 'Item: ${it.name}');
     items.removeWhere((e) => e.id == id);
@@ -274,7 +293,9 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Owner only. Parties stay on every phone until the owner deletes them.
   Future<void> deleteParty(String id) async {
+    if (!isOwner) return;
     final p = partyById(id);
     if (p != null) await _toBin('parties', id, p.toMap(), 'Party: ${p.name}');
     parties.removeWhere((e) => e.id == id);
@@ -313,6 +334,7 @@ class AppStore extends ChangeNotifier {
     String refNo = '',
     int? upiAmt,
     int? cashAmt,
+    List<String>? kotIds,
   }) async {
     final party = partyById(partyId);
     late Sale sale;
@@ -336,6 +358,8 @@ class AppStore extends ChangeNotifier {
         convertedTo: editing?.convertedTo,
         upiAmt: upiAmt,
         cashAmt: cashAmt,
+        starred: editing?.starred ?? false,
+        kotIds: [...(kotIds ?? editing?.kotIds ?? const <String>[])],
       );
       await _salesStore.record(sale.id).put(txn, sale.toMap());
     });
@@ -366,9 +390,15 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Owner only: removes a bill completely (kept 30 days in the recycle bin).
+  /// Owner only: removes a bill completely, together with its KOTs
+  /// (kept 30 days in the recycle bin).
   Future<void> deleteVoucher(Sale v) async {
     if (!isOwner) return;
+    final linked = kotsOfBill(v, kots, vouchers, openTables);
+    if (v.kotIds.isEmpty) v.kotIds.addAll(linked.map((k) => k.id));
+    for (final k in linked) {
+      await deleteKot(k);
+    }
     await _toBin('sales', v.id, v.toMap(),
         '${v.kind.label} #${v.no}  ${v.partyName}  ${money(v.totals.total)}');
     vouchers.removeWhere((x) => x.id == v.id);
@@ -432,6 +462,13 @@ class AppStore extends ChangeNotifier {
     bin.removeWhere((x) => x.id == e.id);
     await _binStore.record(e.id).delete(_db);
     _remove('bin', e.id);
+    if (e.col == 'sales') {
+      // Bring back the KOTs that were deleted with this bill.
+      final ids = Sale.fromMap(e.data).kotIds;
+      for (final k in bin.where((x) => x.col == 'kots' && ids.contains(x.id)).toList()) {
+        await restoreFromBin(k);
+      }
+    }
     flushRemote();
     notifyListeners();
   }
@@ -515,6 +552,7 @@ class AppStore extends ChangeNotifier {
       sent: Map.of(t.sent),
       partyId: partyById(to) != null ? to : t.partyId,
       note: t.note,
+      kotIds: [...t.kotIds],
     );
     await saveTable(moved);
     await closeTable(t);
@@ -524,7 +562,9 @@ class AppStore extends ChangeNotifier {
   /// Split: move [qty] of some items to another table (empty or running).
   Future<void> splitTable(TableOrder t, Map<String, int> qty, String to) async {
     final dest = startTable(to);
-    if (partyById(to) != null) dest.partyId ??= to;
+    // A new part of the same table ("TABLE 1-B") keeps the table's party.
+    dest.partyId ??= partyById(to) != null ? to : t.partyId;
+    dest.kotIds = {...dest.kotIds, ...t.kotIds}.toList();
     for (final e in qty.entries) {
       if (e.value <= 0) continue;
       final i = t.lines.indexWhere((l) => l.itemId == e.key);
@@ -554,6 +594,16 @@ class AppStore extends ChangeNotifier {
     } else {
       await saveTable(t);
     }
+  }
+
+  /// Name for a new part of a table: "TABLE 1-B", then "TABLE 1-C"...
+  String nextSplitName(TableOrder t) {
+    final base = orderLabel(t.table).toUpperCase().replaceFirst(RegExp(r'-[B-Z]$'), '');
+    for (var c = 'B'.codeUnitAt(0); c <= 'Z'.codeUnitAt(0); c++) {
+      final name = '$base-${String.fromCharCode(c)}';
+      if (tableOrder(name) == null) return name;
+    }
+    return '$base-${newId()}';
   }
 
   TableOrder? tableOrder(String table) {
@@ -593,9 +643,9 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Creates a KOT. Returns null if there is nothing to send.
+  /// Creates a KOT. A note alone is also sent. Returns null if there is nothing to send.
   Future<Kot?> addKot(String label, List<SaleLine> lines, {String note = ''}) async {
-    if (lines.isEmpty) return null;
+    if (lines.isEmpty && note.trim().isEmpty) return null;
     late Kot kot;
     await _db.transaction((txn) async {
       kot = Kot(
@@ -657,7 +707,6 @@ class AppStore extends ChangeNotifier {
     await saveSettings(s);
   }
 
-  /// Sends new items of a table to the kitchen.
   /// Name shown for an open order: the party (table) name, else "Table 3" / "Hold 1".
   String orderLabel(String key) =>
       partyById(key)?.name ?? (int.tryParse(key) != null ? 'Table $key' : key);
@@ -665,11 +714,18 @@ class AppStore extends ChangeNotifier {
   /// Online-app parties (Swiggy/Zomato) get no kitchen ticket.
   bool isOnlineOrder(String? partyId) => partyId != null && partyById(partyId)?.online == true;
 
+  /// Sends the new items (and note) of a table to the kitchen.
   Future<Kot?> sendTableKot(TableOrder t) async {
+    final lines = t.unsent;
+    final note = t.note.trim();
+    if (t.lines.isEmpty) return null;
+    // Marked as sent first, so pressing twice can't make two KOTs.
+    t.sent = {for (final l in t.lines) l.itemId: l.qty};
+    t.note = '';
     final kot = isOnlineOrder(t.partyId ?? t.table)
         ? null
-        : await addKot(orderLabel(t.table), t.unsent, note: t.note);
-    t.sent = {for (final l in t.lines) l.itemId: l.qty};
+        : await addKot(orderLabel(t.table), lines, note: note);
+    if (kot != null) t.kotIds.add(kot.id);
     await saveTable(t);
     return kot;
   }
@@ -704,6 +760,18 @@ class AppStore extends ChangeNotifier {
 
   Future<void> setPartyOrder(List<String> ids) async => saveSettings(settings.copy()..partyOrder = ids);
   Future<void> setItemOrder(List<String> ids) async => saveSettings(settings.copy()..itemOrder = ids);
+
+  /// Notes offered for a KOT: the ready-made ones, then the restaurant's own.
+  List<String> get kotNotes => {...defaultKotNotes, ...settings.kotNotes}.toList();
+
+  Future<void> addKotNote(String text) async {
+    final n = text.trim();
+    if (n.isEmpty || kotNotes.any((x) => x.toLowerCase() == n.toLowerCase())) return;
+    await saveSettings(settings.copy()..kotNotes = [...settings.kotNotes, n]);
+  }
+
+  Future<void> removeKotNote(String text) async => saveSettings(settings.copy()
+    ..kotNotes = settings.kotNotes.where((n) => n != text).toList());
 
   // ================================================================ Payments
   List<Payment> paymentsOf(PayDir d) => payments.where((p) => p.dir == d).toList();
@@ -825,6 +893,15 @@ class AppStore extends ChangeNotifier {
   }
 
   // ================================================================ Cloud
+  /// Changes made while the phone was not connected to the cloud yet
+  /// ('col/id' -> 'put' or 'del'). They are sent as soon as it connects.
+  Map<String, String> get outbox => {
+        for (final e in ((_flags['outbox'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'
+      };
+
+  Future<void> queueOutbox(String col, String id, {required bool delete}) =>
+      setFlag('outbox', <String, Object?>{...outbox, '$col/$id': delete ? 'del' : 'put'});
+
   static const syncedCollections = [
     'items',
     'parties',
@@ -1025,7 +1102,7 @@ class AppStore extends ChangeNotifier {
       ..paper = keepPrinter.paper;
     settings = fresh;
     await _metaStore.record('settings').put(_db, fresh.toMap());
-    _flags.removeWhere((k, _) => k.startsWith('synced_') || k == 'biz');
+    _flags.removeWhere((k, _) => k.startsWith('synced') || k == 'biz' || k == 'bizUid' || k == 'outbox');
     _flags['role'] = 'owner';
     role = 'owner';
     await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));
@@ -1043,7 +1120,7 @@ class AppStore extends ChangeNotifier {
       Item(id: newId(), name: 'Chicken 65', category: 'Starters', price: 22000, veg: false),
       Item(id: newId(), name: 'Paneer 65', category: 'Starters', price: 20000),
       Item(id: newId(), name: 'Raita', category: 'Extras', price: 3000),
-      Item(id: newId(), name: 'Water Bottle', category: 'Drinks', price: 2000, gst: 0),
+      Item(id: newId(), name: 'Water Bottle', category: 'Drinks', price: 2000),
       Item(id: newId(), name: 'Soft Drink', category: 'Drinks', price: 4000),
     ];
     for (final i in sample) {

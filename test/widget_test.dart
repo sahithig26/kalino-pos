@@ -128,4 +128,61 @@ void main() {
     expect(back.biryaniIn['2026-12-26'], 60);
     expect(s.copy().biryaniIn['2026-12-26'], 60);
   });
+
+  test('no GST text on any bill', () {
+    final sale = Sale(id: 'x', no: 1, date: 0, lines: [
+      SaleLine(itemId: 'a', name: 'Biryani', qty: 2, price: 25000, gst: 5)
+    ], gstInclusive: true);
+    final text = receiptText(sale, Settings(gstin: '36ABCDE1234F1Z5'));
+    expect(text.contains('GST'), false);
+    expect(text.contains('Taxable'), false);
+    expect(text.contains('500.00'), true);
+  });
+
+  test('KOT note prints on the KOT', () {
+    final kot = Kot(id: 'k', no: 1, date: 0, label: 'TABLE 1', lines: const [], note: 'Medium spicy');
+    expect(kotLines(kot, Settings()).any((l) => l.text.contains('Medium spicy')), true);
+  });
+
+  test('links and notes survive save and sync', () {
+    final sale = Sale(id: 'x', no: 1, date: 0, lines: const [], gstInclusive: true, kotIds: ['k1']);
+    expect(Sale.fromMap(sale.toMap()).kotIds, ['k1']);
+    final t = TableOrder(id: 't', table: 'p', startedAt: 0, kotIds: ['k1', 'k2']);
+    expect(TableOrder.fromMap(t.toMap()).kotIds, ['k1', 'k2']);
+    expect(Settings(kotNotes: ['No onion']).copy().kotNotes, ['No onion']);
+    // Data saved by older versions has none of these.
+    expect(Settings.fromMap(<String, Object?>{}).kotNotes, isEmpty);
+  });
+
+  test('deleting a bill finds its own KOTs only', () {
+    Kot kot(String id, int date, [String label = 'TABLE 1']) =>
+        Kot(id: id, no: 1, date: date, label: label, lines: const []);
+    Sale bill(String id, int date, [List<String>? kots]) => Sale(
+        id: id, no: 1, date: date, partyName: 'TABLE 1', lines: const [],
+        gstInclusive: true, kotIds: kots);
+    List<String> ids(List<Kot> l) => l.map((k) => k.id).toList();
+    const m = 60000;
+
+    // Linked KOTs; one is shared with a split bill, so it stays.
+    final a = bill('a', 10 * m, ['k1', 'k2']);
+    final b = bill('b', 11 * m, ['k2']);
+    final kots = [kot('k1', 1 * m), kot('k2', 2 * m), kot('k3', 3 * m)];
+    expect(ids(kotsOfBill(a, kots, [a, b], const [])), ['k1']);
+
+    // Older bills without links: by table name, after that table's previous bill.
+    final old1 = bill('o1', 100 * m), old2 = bill('o2', 200 * m);
+    final oldKots = [
+      kot('x1', 90 * m),
+      kot('x2', 150 * m),
+      kot('x3', 200 * m),
+      kot('x4', 210 * m),
+      kot('x5', 150 * m, 'TABLE 2'),
+    ];
+    expect(ids(kotsOfBill(old2, oldKots, [old1, old2], const [])), ['x2', 'x3']);
+  });
+
+  test('table names', () {
+    expect(tableText('3'), 'Table 3');
+    expect(tableText('TABLE 1-B'), 'TABLE 1-B');
+  });
 }

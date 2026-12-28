@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../util/format.dart';
+import '../print/print_service.dart';
 import 'billing_page.dart';
 import 'party_form.dart';
 import 'shell.dart';
@@ -57,7 +58,11 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
     final shown = q.isEmpty ? parties : parties.where((p) => p.name.toLowerCase().contains(q)).toList();
     final ids = {for (final p in parties) p.id};
     // Older open orders not tied to a party (e.g. "Hold 1", "Table 3").
-    final others = store.openTables.where((t) => t.lines.isNotEmpty && !ids.contains(t.table)).toList();
+    // Parts made with SPLIT ("TABLE 1-B") are listed under their own table instead.
+    final extra = store.openTables.where((t) => t.lines.isNotEmpty && !ids.contains(t.table)).toList()
+      ..sort((a, b) => a.table.compareTo(b.table));
+    final shownIds = {for (final p in shown) p.id};
+    final others = extra.where((t) => !shownIds.contains(t.partyId)).toList();
     final running = store.openTables.where((t) => t.lines.isNotEmpty).length;
 
     final actions = <Widget>[
@@ -147,7 +152,14 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
             if (shown.isEmpty)
               EmptyState(Icons.table_restaurant_outlined,
                   store.isOwner ? 'No parties yet. Tap "+ Party" to add tables.' : 'No parties yet'),
-            for (final p in shown) _row(store, p.id, p.name, partyId: p.id),
+            for (final p in shown) ...[
+              _row(store, p.id, p.name, partyId: p.id),
+              for (final t in extra.where((t) => t.partyId == p.id))
+                Padding(
+                  padding: const EdgeInsets.only(left: 22),
+                  child: _row(store, t.table, store.orderLabel(t.table)),
+                ),
+            ],
             if (others.isNotEmpty) ...[
               const Padding(
                 padding: EdgeInsets.fromLTRB(6, 14, 6, 2),
@@ -199,8 +211,17 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
                   Text(ago(t!.startedAt), style: const TextStyle(fontSize: 12, color: Colors.white)),
                   if (t!.lockedByOther(store.deviceId))
                     Text('open on ${t!.lockedLabel}',
-                        style: const TextStyle(fontSize: 11, color: Colors.yellowAccent)),
+                        style: const TextStyle(fontSize: 11, color: Colors.yellowAccent))
+                  else if (t!.unsent.isNotEmpty && !store.isOnlineOrder(t!.partyId ?? t!.table))
+                    const Text('KOT not sent yet',
+                        style: TextStyle(fontSize: 11, color: Colors.yellowAccent)),
                 ]),
+              if (busy)
+                IconButton(
+                  tooltip: 'Split / shift table',
+                  icon: const Icon(Icons.call_split, color: Colors.white),
+                  onPressed: () => _menu(store, t!),
+                ),
             ]),
           ),
         ),
@@ -227,7 +248,7 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
           ListTile(
             leading: const Icon(Icons.call_split),
             title: const Text('Split table'),
-            subtitle: const Text('Move some items to another table'),
+            subtitle: const Text('Separate bills: move some items to a new part or another table'),
             onTap: () => Navigator.pop(c, 'split'),
           ),
         ]),
@@ -235,91 +256,111 @@ class _SelectPartyPageState extends State<SelectPartyPage> {
     );
     if (!mounted || a == null) return;
     if (a == 'shift') await _shift(store, t);
-    if (a == 'split') await _split(store, t);
-  }
-
-  Future<String?> _pick(AppStore store, String title, {required bool freeOnly, required String except}) {
-    final list = store.orderedParties(store.parties.where((p) => p.type == PartyType.customer)).where((p) {
-      if (p.id == except) return false;
-      final o = store.tableOrder(p.id);
-      return !freeOnly || o == null || o.lines.isEmpty;
-    }).toList();
-    return showDialog<String>(
-      context: context,
-      builder: (c) => SimpleDialog(
-        title: Text(title),
-        children: [
-          if (list.isEmpty)
-            const Padding(padding: EdgeInsets.all(16), child: Text('No other tables available.')),
-          for (final p in list)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(c, p.id),
-              child: Text(p.name.toUpperCase() +
-                  ((store.tableOrder(p.id)?.lines.isNotEmpty ?? false) ? '  (running)' : ''),
-                  style: const TextStyle(fontSize: 15)),
-            ),
-        ],
-      ),
-    );
+    if (a == 'split') await splitTableFlow(context, store, t);
   }
 
   Future<void> _shift(AppStore store, TableOrder t) async {
-    final to = await _pick(store, 'Shift ${store.orderLabel(t.table)} to…', freeOnly: true, except: t.table);
+    final to = await _pick(context, store, 'Shift ${store.orderLabel(t.table)} to…', freeOnly: true, except: t.table);
     if (to == null) return;
     final ok = await store.shiftTable(t, to);
     if (mounted) toast(context, ok ? 'Moved to ${store.orderLabel(to)}' : 'That table is not free');
   }
+}
 
-  Future<void> _split(AppStore store, TableOrder t) async {
-    final move = {for (final l in t.lines) l.itemId: 0};
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: Text('Split ${store.orderLabel(t.table)}'),
-          content: SizedBox(
-            width: 340,
-            child: ListView(shrinkWrap: true, children: [
-              const Text('Choose how many of each item to move:',
-                  style: TextStyle(fontSize: 13, color: Colors.black54)),
-              for (final l in t.lines)
-                Row(children: [
-                  Expanded(child: Text('${l.name}  (${l.qty})', style: const TextStyle(fontSize: 14))),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: move[l.itemId]! > 0
-                        ? () => set(() => move[l.itemId] = move[l.itemId]! - 1)
-                        : null,
-                  ),
-                  SizedBox(
-                      width: 24,
-                      child: Text('${move[l.itemId]}',
-                          textAlign: TextAlign.center, style: const TextStyle(fontSize: 15))),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.add_circle_outline),
-                    onPressed: move[l.itemId]! < l.qty
-                        ? () => set(() => move[l.itemId] = move[l.itemId]! + 1)
-                        : null,
-                  ),
-                ]),
-            ]),
+Future<String?> _pick(BuildContext context, AppStore store, String title,
+    {required bool freeOnly, required String except, String? newPart}) {
+  final list =
+      store.orderedParties(store.parties.where((p) => p.type == PartyType.customer)).where((p) {
+    if (p.id == except) return false;
+    final o = store.tableOrder(p.id);
+    return !freeOnly || o == null || o.lines.isEmpty;
+  }).toList();
+  return showDialog<String>(
+    context: context,
+    builder: (c) => SimpleDialog(
+      title: Text(title),
+      children: [
+        if (newPart != null)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(c, newPart),
+            child: Text('+ NEW:  $newPart',
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w800, color: Ezo.purple)),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: move.values.any((v) => v > 0) ? () => Navigator.pop(c, true) : null,
-              child: const Text('Next'),
-            ),
-          ],
+        if (list.isEmpty && newPart == null)
+          const Padding(padding: EdgeInsets.all(16), child: Text('No other tables available.')),
+        for (final p in list)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(c, p.id),
+            child: Text(
+                p.name.toUpperCase() +
+                    ((store.tableOrder(p.id)?.lines.isNotEmpty ?? false) ? '  (running)' : ''),
+                style: const TextStyle(fontSize: 15)),
+          ),
+      ],
+    ),
+  );
+}
+
+/// Split a running table: choose items, then a new part ("TABLE 1-B") or another
+/// table. Items not yet sent go to the kitchen first. Returns true when done.
+Future<bool> splitTableFlow(BuildContext context, AppStore store, TableOrder t) async {
+  final move = {for (final l in t.lines) l.itemId: 0};
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text('Split ${store.orderLabel(t.table)}'),
+        content: SizedBox(
+          width: 340,
+          child: ListView(shrinkWrap: true, children: [
+            const Text('Choose how many of each item to move:',
+                style: TextStyle(fontSize: 13, color: Colors.black54)),
+            for (final l in t.lines)
+              Row(children: [
+                Expanded(child: Text('${l.name}  (${l.qty})', style: const TextStyle(fontSize: 14))),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.remove_circle_outline),
+                  onPressed: move[l.itemId]! > 0
+                      ? () => set(() => move[l.itemId] = move[l.itemId]! - 1)
+                      : null,
+                ),
+                SizedBox(
+                    width: 24,
+                    child: Text('${move[l.itemId]}',
+                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 15))),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add_circle_outline),
+                  onPressed: move[l.itemId]! < l.qty
+                      ? () => set(() => move[l.itemId] = move[l.itemId]! + 1)
+                      : null,
+                ),
+              ]),
+          ]),
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: move.values.any((v) => v > 0) ? () => Navigator.pop(c, true) : null,
+            child: const Text('Next'),
+          ),
+        ],
       ),
-    );
-    if (ok != true || !mounted) return;
-    final to = await _pick(store, 'Move selected items to…', freeOnly: false, except: t.table);
-    if (to == null) return;
-    await store.splitTable(t, move, to);
-    if (mounted) toast(context, 'Items moved to ${store.orderLabel(to)}');
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  final to = await _pick(context, store, 'Move selected items to…',
+      freeOnly: false, except: t.table, newPart: store.nextSplitName(t));
+  if (to == null) return false;
+  Kot? kot;
+  if (t.unsent.isNotEmpty || t.note.trim().isNotEmpty) kot = await store.sendTableKot(t);
+  await store.splitTable(t, move, to);
+  if (!context.mounted) return true;
+  toast(context, 'Items moved to ${store.orderLabel(to)}${kot == null ? '' : '  •  KOT ${kot.no} sent'}');
+  if (kot != null && store.flag('printOnSave') == true) {
+    await PrintService.printKot(context, kot, store.settings);
   }
+  return true;
 }

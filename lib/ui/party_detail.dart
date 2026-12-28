@@ -117,7 +117,6 @@ class PartyDetailPage extends StatelessWidget {
             sub: [
               p.type == PartyType.customer ? 'Customer' : 'Supplier',
               if (p.phone.isNotEmpty) p.phone,
-              if (p.gstin.isNotEmpty) 'GSTIN ${p.gstin}',
             ].join('  •  '),
           ),
           const SizedBox(height: 12),

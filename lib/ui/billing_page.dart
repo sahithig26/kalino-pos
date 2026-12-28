@@ -5,8 +5,11 @@ import '../data/models.dart';
 import '../data/store.dart';
 import '../print/print_service.dart';
 import '../util/format.dart';
+import '../util/sounds.dart';
 import 'items_page.dart' show ItemFormPage, ItemThumb;
+import 'parties_page.dart' show askText;
 import 'party_form.dart';
+import 'select_party_page.dart' show splitTableFlow;
 import 'shell.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -20,6 +23,7 @@ class BillDraft extends ChangeNotifier {
   int discount = 0;
   String table = '';
   String note = '';
+  String kotNote = ''; // for the kitchen: printed on the next KOT, not on the bill
   String refNo = '';
   bool paidFull = true; // "Received" tick
   int? upiAmt; // UPI part typed (null = whole bill in [mode])
@@ -34,7 +38,7 @@ class BillDraft extends ChangeNotifier {
   BillDraft();
 
   BillDraft.fromSale(Sale s) {
-    lines.addAll(s.lines.map((l) => l.copy()));
+    lines.addAll(s.lines.map((l) => s.gstInclusive ? l.copy(gst: 0) : l.copy()));
     partyId = s.partyId;
     orderType = s.orderType;
     discount = s.discount;
@@ -52,10 +56,10 @@ class BillDraft extends ChangeNotifier {
   }
 
   BillDraft.fromTable(TableOrder t) {
-    lines.addAll(t.lines.map((l) => l.copy()));
+    lines.addAll(t.lines.map((l) => l.copy(gst: 0)));
     locked.addAll(t.sent);
     partyId = t.partyId;
-    note = t.note;
+    kotNote = t.note;
     table = t.table;
   }
 
@@ -110,7 +114,7 @@ class BillDraft extends ChangeNotifier {
       }
     }
     final price = purchase && i.cost > 0 ? i.cost : i.price;
-    lines.add(SaleLine(itemId: i.id, name: i.name, qty: 1, price: price, gst: i.gst));
+    lines.add(SaleLine(itemId: i.id, name: i.name, qty: 1, price: price, gst: 0));
     notifyListeners();
   }
 
@@ -160,6 +164,7 @@ class BillDraft extends ChangeNotifier {
     discount = 0;
     table = '';
     note = '';
+    kotNote = '';
     refNo = '';
     paidFull = true;
     upiAmt = null;
@@ -212,6 +217,7 @@ class _BillingPageState extends State<BillingPage> {
   late final VKind kind;
   AppStore? _store;
   bool _saving = false;
+  bool _finished = false; // held, saved or split: Back has nothing left to send
   final _upiCtl = TextEditingController();
   final _cashCtl = TextEditingController();
   final _givenCtl = TextEditingController();
@@ -312,7 +318,7 @@ class _BillingPageState extends State<BillingPage> {
     final t = widget.table!;
     t.lines = draft.lines.map((l) => l.copy()).toList();
     t.partyId = draft.partyId;
-    t.note = draft.note;
+    t.note = draft.kotNote;
     _lock(t);
   }
 
@@ -366,12 +372,32 @@ class _BillingPageState extends State<BillingPage> {
     if (mode == BillMode.quick) {
       return AppPage(title: _title, actions: actions, body: body, bottom: bottom, syncStrip: false);
     }
-    return Scaffold(
-      backgroundColor: Ezo.bg,
-      appBar: EzoBar(title: _title, actions: actions),
-      body: body,
-      bottomNavigationBar: bottom,
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _leftWithoutHold();
+      },
+      child: Scaffold(
+        backgroundColor: Ezo.bg,
+        appBar: EzoBar(title: _title, actions: actions),
+        body: body,
+        bottomNavigationBar: bottom,
+      ),
     );
+  }
+
+  /// Back pressed without HOLD or SAVE: new items still go to the kitchen.
+  Future<void> _leftWithoutHold() async {
+    final store = _store;
+    if (mode != BillMode.table || _finished || store == null) return;
+    _finished = true;
+    final t = widget.table!..note = draft.kotNote;
+    if (t.lines.isEmpty || (t.unsent.isEmpty && t.note.trim().isEmpty)) return;
+    final ctx = Navigator.of(context).context; // stays open after this page closes
+    final print = _printOn;
+    final kot = await store.sendTableKot(t);
+    if (kot == null || !ctx.mounted) return;
+    toast(ctx, '${store.orderLabel(t.table)}  •  KOT ${kot.no} sent');
+    if (print) await PrintService.printKot(ctx, kot, store.settings);
   }
 
   Widget _box(String label, {VoidCallback? onTap, bool on = false, Widget? child}) => Padding(
@@ -394,21 +420,29 @@ class _BillingPageState extends State<BillingPage> {
     final store = StoreScope.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 6, 8),
-      child: Row(children: [
-        Expanded(
-          child: _searching
-              ? TextField(
-                  autofocus: true,
-                  decoration: ezoField('Search item'),
-                  onChanged: (v) => setState(() => _search = v),
-                )
-              : const SizedBox(),
-        ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: TextField(
+              autofocus: true,
+              decoration: ezoField('Search item'),
+              onChanged: (v) => setState(() => _search = v),
+            ),
+          ),
+        Wrap(alignment: WrapAlignment.end, runSpacing: 6, children: [
         if (store.canManage)
           _box('+ Item',
               onTap: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const ItemFormPage()))),
         if (mode == BillMode.quick || mode == BillMode.table) _box('HOLD', onTap: _hold),
+        if (kind == VKind.sale)
+          ListenableBuilder(
+            listenable: draft,
+            builder: (context, _) => _box('KOT NOTE',
+                on: draft.kotNote.trim().isNotEmpty, onTap: () => _kotNote(context)),
+          ),
+        if (mode == BillMode.table) _box('SPLIT', onTap: _split),
         if (mode == BillMode.quick || (mode == BillMode.newVoucher && kind != VKind.purchase))
           ListenableBuilder(
             listenable: draft,
@@ -429,8 +463,98 @@ class _BillingPageState extends State<BillingPage> {
                 toast(context, _printOn ? 'Bill will print on SAVE' : 'Printing on SAVE is off');
               },
               child: Icon(_printOn ? Icons.print : Icons.print_disabled_outlined, size: 26)),
+        ]),
       ]),
     );
+  }
+
+  /// Kitchen note: tap ready-made notes or type a new one. Shown on the next KOT.
+  Future<void> _kotNote(BuildContext context) async {
+    final store = StoreScope.read(context);
+    final picked = draft.kotNote
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => StatefulBuilder(builder: (sheet, set) {
+        final all = {...store.kotNotes, ...picked}.toList();
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('KOT NOTE',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  const Text('Tap one or more. They are shown on the next KOT for this table.',
+                      style: TextStyle(fontSize: 13, color: Colors.black54)),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 4, children: [
+                    for (final n in all)
+                      FilterChip(
+                        label: Text(n, style: const TextStyle(fontSize: 16)),
+                        selected: picked.contains(n),
+                        onSelected: (on) => set(() {
+                          picked.remove(n);
+                          if (on) picked.add(n);
+                        }),
+                        onDeleted: store.isOwner && store.settings.kotNotes.contains(n)
+                            ? () async {
+                                await store.removeKotNote(n);
+                                if (sheet.mounted) set(() => picked.remove(n));
+                              }
+                            : null,
+                      ),
+                    ActionChip(
+                      avatar: const Icon(Icons.add, size: 20),
+                      label: const Text('NEW NOTE', style: TextStyle(fontSize: 16)),
+                      onPressed: () async {
+                        final typed = await askText(context, 'New KOT note', '');
+                        // Commas separate notes, so keep one typed note in one piece.
+                        final n = typed?.replaceAll(',', ' ').trim() ?? '';
+                        if (n.isEmpty) return;
+                        await store.addKotNote(n);
+                        if (sheet.mounted) {
+                          set(() {
+                            if (!picked.contains(n)) picked.add(n);
+                          });
+                        }
+                      },
+                    ),
+                  ]),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => Navigator.of(sheet).pop(),
+                    child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10), child: Text('DONE')),
+                  ),
+                ]),
+          ),
+        );
+      }),
+    );
+    if (!mounted) return;
+    draft.kotNote = picked.join(', ');
+    draft.touch();
+  }
+
+  /// SPLIT: move some items to another table, or to a new part of this table.
+  Future<void> _split() async {
+    final store = StoreScope.read(context);
+    if (draft.lines.isEmpty) {
+      toast(context, 'Add items first, then split the table');
+      return;
+    }
+    if (await strictSyncBlocks(context)) return;
+    if (!mounted) return;
+    final t = widget.table!..note = draft.kotNote;
+    if (!await splitTableFlow(context, store, t)) return;
+    _finished = true;
+    if (mounted) Navigator.of(context).pop();
   }
 
   /// Best sellers: most sold items in the last 30 days (or favourites).
@@ -487,9 +611,9 @@ class _BillingPageState extends State<BillingPage> {
     return LayoutBuilder(builder: (context, c) {
       final leftW = c.maxWidth < 500 ? c.maxWidth * .26 : 170.0;
       final gridW = c.maxWidth - leftW - 16;
-      final cols = gridW < 520 ? 4 : (gridW / 130).floor();
+      final cols = gridW < 520 ? 3 : (gridW / 130).floor();
       final cardW = (gridW - (cols - 1) * 8) / cols;
-      final cardH = cardW + 118;
+      final cardH = cardW + 132;
 
       return ListenableBuilder(
         listenable: draft,
@@ -852,6 +976,7 @@ class _BillingPageState extends State<BillingPage> {
 
   /// HOLD: keeps the bill open and sends new items to the kitchen (KOT).
   Future<void> _hold() async {
+    if (_finished) return; // pressed twice
     final store = StoreScope.read(context);
     if (draft.lines.isEmpty) {
       if (mode == BillMode.quick) currentDest.value = Dest.tables; // held bills live with tables
@@ -864,9 +989,10 @@ class _BillingPageState extends State<BillingPage> {
     if (mode == BillMode.table) {
       final t = widget.table!;
       t.lines = draft.lines.map((l) => l.copy()).toList();
-      t.note = draft.note;
+      t.note = draft.kotNote;
+      _finished = true;
       kot = await store.sendTableKot(t);
-      msg = 'Table ${t.table} on hold';
+      msg = '${store.orderLabel(t.table)} on hold';
     } else {
       var n = 1;
       while (store.tableOrder('Hold $n') != null) {
@@ -878,12 +1004,8 @@ class _BillingPageState extends State<BillingPage> {
       final t = store.startTable(name);
       t.lines = draft.lines.map((l) => l.copy()).toList();
       t.partyId = draft.partyId;
-      t.note = draft.note;
-      kot = store.isOnlineOrder(draft.partyId)
-          ? null
-          : await store.addKot(store.orderLabel(name), draft.unsent, note: draft.note);
-      t.sent = {for (final l in t.lines) l.itemId: l.qty};
-      await store.saveTable(t);
+      t.note = draft.kotNote;
+      kot = await store.sendTableKot(t);
       draft.clear();
       msg = 'Bill held as "$name". Open it from Tables.';
     }
@@ -898,13 +1020,16 @@ class _BillingPageState extends State<BillingPage> {
 
   String _kotLabel() {
     if (mode == BillMode.table) return _store!.orderLabel(widget.table!.table);
-    if (draft.table.isNotEmpty) return 'Table ${draft.table}';
+    if (mode == BillMode.edit && widget.editing!.partyName.isNotEmpty) {
+      return widget.editing!.partyName;
+    }
+    if (draft.table.isNotEmpty) return tableText(draft.table);
     return draft.orderType == OrderType.dineIn ? 'Counter' : draft.orderType.label;
   }
 
   Future<void> _save() async {
     final store = StoreScope.read(context);
-    if (draft.lines.isEmpty) return;
+    if (draft.lines.isEmpty || _finished || _saving) return;
     final total = _total(store);
     final (upi, cash) = _hasPayment && !_online(store) ? draft.split(total) : (0, 0);
     if (_hasPayment && upi + cash < total && draft.partyId == null) {
@@ -925,6 +1050,31 @@ class _BillingPageState extends State<BillingPage> {
               : upi > 0
                   ? PayMode.upi
                   : PayMode.cash;
+      // The KOT goes out first, so every saved bill has its kitchen ticket.
+      Kot? kot;
+      var kotIds = <String>[...?widget.editing?.kotIds];
+      final noKot = store.isOnlineOrder(draft.partyId); // Swiggy/Zomato: no KOT
+      if (isTable) {
+        final t = widget.table!;
+        t.lines = draft.lines.map((l) => l.copy()).toList();
+        t.partyId = draft.partyId;
+        t.note = draft.kotNote;
+        draft.kotNote = '';
+        kot = await store.sendTableKot(t);
+        kotIds = [...t.kotIds];
+        draft.locked.addAll(t.sent);
+      } else if (kind == VKind.sale && !noKot) {
+        // New bill: everything. Edited bill: only what was added now.
+        final before = {for (final l in widget.editing?.lines ?? <SaleLine>[]) l.itemId: l.qty};
+        final added = [
+          for (final l in mode == BillMode.quick ? draft.unsent : draft.lines)
+            if (l.qty > (before[l.itemId] ?? 0)) l.copy()..qty = l.qty - (before[l.itemId] ?? 0),
+        ];
+        kot = await store.addKot(_kotLabel(), added, note: draft.kotNote);
+        if (kot != null) kotIds.add(kot.id);
+        draft.kotNote = '';
+      }
+
       final sale = await store.saveVoucher(
         kind: kind,
         lines: draft.lines,
@@ -941,20 +1091,12 @@ class _BillingPageState extends State<BillingPage> {
         refNo: draft.refNo.trim(),
         upiAmt: _hasPayment ? upi : null,
         cashAmt: _hasPayment ? cash : null,
+        kotIds: kotIds,
       );
+      if (isTable) await store.closeTable(widget.table!);
+      _finished = true;
       if (!mounted) return;
       final st = store.settings;
-
-      // Kitchen ticket for items not yet sent.
-      Kot? kot;
-      final noKot = store.isOnlineOrder(draft.partyId); // Swiggy/Zomato: no KOT
-      if (isTable) {
-        final t = widget.table!;
-        if (!noKot) kot = await store.addKot(_kotLabel(), t.unsent, note: t.note);
-        await store.closeTable(t);
-      } else if (mode == BillMode.quick && !noKot) {
-        kot = await store.addKot(_kotLabel(), draft.unsent, note: draft.note);
-      }
 
       final print = _printOn && kind == VKind.sale;
       if (mode == BillMode.quick) draft.clear();
@@ -1021,20 +1163,35 @@ class _ItemCard extends StatelessWidget {
     String n(int p) => (p / 100).toStringAsFixed(p % 100 == 0 ? 0 : 2);
     final imgSize = width - 12;
 
-    Widget box(String text, {bool dotted = false, VoidCallback? onTap}) {
+    Widget box(String text, {bool price = false, VoidCallback? onTap}) {
       final t = Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: FittedBox(
-          child: Text(text, style: const TextStyle(fontSize: 16, color: Colors.black87)),
+          fit: BoxFit.scaleDown,
+          child: Text(text,
+              style: TextStyle(
+                  fontSize: price ? 24 : 18,
+                  height: 1.1,
+                  color: price ? Ezo.purple : Colors.black87,
+                  fontWeight: price ? FontWeight.w900 : FontWeight.w700)),
         ),
       );
-      return Expanded(
+      return SizedBox(
+        width: double.infinity,
+        height: price ? 34 : 26,
         child: GestureDetector(
           onTap: onTap,
-          child: dotted
-              ? DottedBox(child: Center(child: t))
+          child: price
+              ? Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF3CD),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Center(child: t),
+                )
               : Container(
                   decoration: BoxDecoration(
+                    color: Colors.white,
                     border: Border.all(color: Ezo.purple, width: 1.5),
                     borderRadius: BorderRadius.circular(6),
                   ),
@@ -1048,7 +1205,7 @@ class _ItemCard extends StatelessWidget {
       color: on ? _red : Colors.white,
       child: InkWell(
         onTap: () {
-          SystemSound.play(SystemSoundType.click);
+          Sounds.tap();
           HapticFeedback.selectionClick();
           draft.add(item, purchase: purchase);
         },
@@ -1105,25 +1262,19 @@ class _ItemCard extends StatelessWidget {
                       fontSize: 11,
                       color: on ? Colors.white : (stock! <= item.lowStock ? Colors.red : Colors.black45))),
             const SizedBox(height: 2),
-            Row(children: [
-              box('$qty', onTap: () async {
-                final q = await _ask(context, '${item.name}: quantity', '$qty', false);
-                if (q == null) return;
-                if (qty == 0 && q > 0) {
-                  draft.add(item, purchase: purchase);
-                  draft.setLine(item.id, q, price);
-                } else {
-                  draft.setLine(item.id, q, price);
-                }
-              }),
-              const SizedBox(width: 3),
-              box(n(price), dotted: true, onTap: () async {
-                final p = await _ask(context, '${item.name}: rate', paiseToInput(price), true);
-                if (p == null) return;
-                if (qty == 0) draft.add(item, purchase: purchase);
-                draft.setLine(item.id, qty == 0 ? 1 : qty, p);
-              }),
-            ]),
+            box('₹${n(price)}', price: true, onTap: () async {
+              final p = await _ask(context, '${item.name}: rate', paiseToInput(price), true);
+              if (p == null) return;
+              if (qty == 0) draft.add(item, purchase: purchase);
+              draft.setLine(item.id, qty == 0 ? 1 : qty, p);
+            }),
+            const SizedBox(height: 3),
+            box('Qty $qty', onTap: () async {
+              final q = await _ask(context, '${item.name}: quantity', '$qty', false);
+              if (q == null) return;
+              if (qty == 0 && q > 0) draft.add(item, purchase: purchase);
+              draft.setLine(item.id, q, price);
+            }),
           ]),
         ),
       ),
@@ -1145,7 +1296,8 @@ class _CartPanelState extends State<CartPanel> {
   late final _table = TextEditingController(text: d.table);
   late final _discount =
       TextEditingController(text: d.discount == 0 ? '' : paiseToInput(d.discount));
-  late final _note = TextEditingController(text: d.note);
+  late final _note =
+      TextEditingController(text: mode == BillMode.table ? d.kotNote : d.note);
   late final _ref = TextEditingController(text: d.refNo);
 
   BillDraft get d => widget.draft;
@@ -1309,7 +1461,10 @@ class _CartPanelState extends State<CartPanel> {
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.add_circle_outline),
-                  onPressed: () => d.change(l.itemId, 1),
+                  onPressed: () {
+                    Sounds.tap();
+                    d.change(l.itemId, 1);
+                  },
                 ),
                 SizedBox(width: 80, child: Text(money(l.amount), textAlign: TextAlign.right)),
               ]),
@@ -1331,16 +1486,13 @@ class _CartPanelState extends State<CartPanel> {
           const SizedBox(height: 10),
           TextField(
             controller: _note,
-            decoration: ezoField(isTable ? 'Kitchen note (e.g. less spicy)' : 'Note (optional)'),
-            onChanged: (v) => d.note = v,
+            decoration: ezoField(isTable ? 'KOT note (e.g. less spicy)' : 'Note (optional)'),
+            onChanged: (v) => isTable ? d.kotNote = v : d.note = v,
           ),
           const SizedBox(height: 14),
           _row('Items total', money(totals.gross)),
           if (totals.discount > 0) _row('Discount', '-${money(totals.discount)}'),
-          if (totals.tax > 0) ...[
-            _row('Taxable value', money(totals.taxable)),
-            _row('GST (CGST + SGST)', money(totals.tax)),
-          ],
+          if (totals.tax > 0) _row('Tax', money(totals.tax)), // very old bills only
           if (totals.roundOff != 0) _row('Round off', money(totals.roundOff)),
           const Divider(),
           _row('Grand total', money(totals.total), bold: true),

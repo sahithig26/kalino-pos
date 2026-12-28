@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../data/store.dart';
 import 'firebase_options.dart';
@@ -57,7 +59,7 @@ class Invite {
 ///   invites/{code}                 -> staff invite codes made by an owner
 ///   businesses/{ownerUid}/members/{uid}  -> staff with role and active flag
 ///   businesses/{ownerUid}/{collection}/{id} -> the business data
-class CloudSync extends ChangeNotifier implements CloudHook {
+class CloudSync extends ChangeNotifier with WidgetsBindingObserver implements CloudHook {
   final AppStore store;
   CloudSync(this.store);
 
@@ -70,7 +72,18 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   bool _fromCache = true;
   DateTime? lastSynced;
   Timer? _heartbeat;
-  String? _blocked; // why the last sign-in was refused
+  Timer? _retry; // reconnects by itself after an error
+  int _retries = 0;
+  DateTime? _pausedAt;
+  bool _signingIn = false; // sign-in started from the login screen
+  Map<String, Object?> _cloudSettings = {};
+
+  /// Why the last sign-in was refused (shown on the login screen).
+  String notice = '';
+
+  /// false = no owner yet, so the login screen offers the one-time owner setup.
+  /// null = not known (offline, or the Firebase rules are not published).
+  bool? ownerExists;
   bool authReady = false; // first login check finished (no login screen flash)
   final Set<String> _pendingCols = {};
   int _inFlight = 0;
@@ -98,6 +111,9 @@ class CloudSync extends ChangeNotifier implements CloudHook {
 
   bool get connected => user != null && bizId != null;
 
+  /// The login screen is still checking an email and password or invite code.
+  bool get signingIn => _signingIn || _joining;
+
   fs.FirebaseFirestore get _fs => fs.FirebaseFirestore.instance;
 
   fs.DocumentReference<Map<String, dynamic>> get _root =>
@@ -113,8 +129,11 @@ class CloudSync extends ChangeNotifier implements CloudHook {
       available = true;
       status = 'Not signed in';
       store.cloud = this;
+      WidgetsBinding.instance.addObserver(this);
       FirebaseAuth.instance.authStateChanges().listen((u) {
-        if (!_joining) _onUser(u);
+        if (_joining || _signingIn) return;
+        if (authReady && u?.uid == user?.uid) return; // already handled
+        _onUser(u);
       });
     } catch (e) {
       status = 'Cloud unavailable: $e';
@@ -122,65 +141,198 @@ class CloudSync extends ChangeNotifier implements CloudHook {
     notifyListeners();
   }
 
+  /// Phone unlocked / app opened again: get the latest data straight away.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final p = _pausedAt;
+      _pausedAt = null;
+      if (!connected || p == null) return;
+      if (_subs.isEmpty && !syncing) {
+        _restart();
+      } else if (_fromCache || DateTime.now().difference(p).inSeconds > 30) {
+        _reconnect();
+      }
+      _beat();
+    }
+  }
+
+  Future<void> _reconnect() async {
+    try {
+      await _fs.disableNetwork();
+    } catch (_) {}
+    try {
+      await _fs.enableNetwork();
+    } catch (_) {}
+  }
+
   Future<void> _stopListening() async {
     _heartbeat?.cancel();
     _heartbeat = null;
-    for (final s in _subs) {
+    _retry?.cancel();
+    _retry = null;
+    final old = [..._subs];
+    _subs.clear();
+    for (final s in old) {
       await s.cancel();
     }
-    _subs.clear();
   }
 
-  Future<void> _onUser(User? u) async {
+  /// Starts syncing again after an error: 3 s, 6 s, 12 s ... up to 1 minute.
+  void _retryLater() {
+    if (user == null || _retry != null) return;
+    final secs = (3 * (1 << (_retries > 5 ? 5 : _retries))).clamp(3, 60);
+    _retries++;
+    _retry = Timer(Duration(seconds: secs), () {
+      _retry = null;
+      _restart();
+    });
+  }
+
+  Future<void> _restart() async {
+    final u = user;
+    if (u == null) return;
+    if (bizId == null) {
+      await _onUser(u);
+    } else {
+      await _stopListening();
+      await _start();
+    }
+  }
+
+  /// [asOwner]: which login button was used (null = app start-up).
+  Future<void> _onUser(User? u, {bool? asOwner}) async {
     authReady = true;
     await _stopListening();
     user = u;
     bizId = null;
     if (u == null) {
-      status = _blocked ?? 'Not signed in';
-      _blocked = null;
+      status = 'Not signed in';
       notifyListeners();
+      unawaited(checkOwnerSetup());
       return;
     }
+    notice = '';
     status = 'Connecting…';
+    final known = store.flag('biz');
+    if (asOwner == null && known is String && store.flag('bizUid') == u.uid) {
+      // Same login as last time: open and sync at once, even without internet.
+      bizId = known;
+      notifyListeners();
+      if (known == u.uid) unawaited(_checkOwnRestaurant(known));
+      await _start();
+      return;
+    }
     notifyListeners();
-    final ok = await _resolveBusiness(u);
+    final ok = await _resolveBusiness(u, asOwner);
     if (ok) await _start();
   }
 
-  /// Finds which business this login belongs to and its role.
-  Future<bool> _resolveBusiness(User u) async {
+  static const _notLinked =
+      'This email is not linked to the restaurant, so it cannot open the app. '
+      'Ask the owner for an invite code and use "First time here".';
+
+  static const _noOwnerYet =
+      'The owner account is not set up yet. Choose OWNER LOGIN and create it.';
+
+  /// Login id of the main owner. '' = not set up yet, null = old Firebase rules.
+  Future<String?> _ownerUid() async {
+    try {
+      final d = await _fs
+          .collection('app')
+          .doc('main')
+          .get(const fs.GetOptions(source: fs.Source.server));
+      final uid = '${d.data()?['ownerUid'] ?? ''}';
+      ownerExists = uid.isNotEmpty;
+      return uid;
+    } on fs.FirebaseException catch (e) {
+      if (e.code == 'permission-denied') return null;
+      rethrow;
+    }
+  }
+
+  Future<void> checkOwnerSetup() async {
+    try {
+      await _ownerUid();
+    } catch (_) {} // offline: the login screen has a retry
+    notifyListeners();
+  }
+
+  /// Sends the person back to the login screen with the reason.
+  Future<bool> _refuse(String why) async {
+    await _stopListening();
+    notice = why;
+    status = 'Not signed in';
+    syncing = false;
+    user = null;
+    bizId = null;
+    await FirebaseAuth.instance.signOut();
+    notifyListeners();
+    unawaited(checkOwnerSetup());
+    return false;
+  }
+
+  /// Finds which restaurant this login belongs to and its role.
+  /// A login that was never invited is refused; it never starts a new restaurant.
+  Future<bool> _resolveBusiness(User u, bool? asOwner) async {
+    final known = store.flag('biz');
     try {
       final userDoc = await _fs.collection('users').doc(u.uid).get();
-      if (userDoc.exists && userDoc.data()?['bizId'] is String) {
-        bizId = userDoc.data()!['bizId'] as String;
-      } else {
-        // A login that never joined a business is an owner of its own.
-        bizId = u.uid;
-        await _fs.collection('users').doc(u.uid).set({'bizId': u.uid, 'email': u.email});
+      var biz = userDoc.data()?['bizId'] as String?;
+      if (biz == null || biz == u.uid) {
+        final owner = await _ownerUid();
+        if (owner == '') return _refuse(_noOwnerYet);
+        if (owner != u.uid && (owner != null || biz == null)) return _refuse(_notLinked);
+        if (biz == null) {
+          // Owner setup was interrupted (no internet): finish it now.
+          biz = u.uid;
+          await _fs.collection('users').doc(u.uid).set({'bizId': biz, 'email': u.email});
+        }
       }
-      if (bizId == u.uid) {
-        await store.setRole('owner');
-      } else {
-        final m = await _root.collection('members').doc(u.uid).get();
+      final root = _fs.collection('businesses').doc(biz);
+      var role = 'owner';
+      if (biz != u.uid) {
+        final m = await root.collection('members').doc(u.uid).get();
         if (!m.exists || m.data()?['active'] != true) {
           await _lostAccess();
           return false;
         }
-        await store.setRole((m.data()?['role'] as String?) ?? 'staff');
+        role = (m.data()?['role'] as String?) ?? 'staff';
       }
-      await store.setFlag('biz', bizId);
+      if (asOwner == true && role != 'owner') {
+        return _refuse('This is a staff login. Choose STAFF LOGIN above and sign in again.');
+      }
+      if (asOwner == false && role == 'owner') {
+        return _refuse('This is an owner login. Choose OWNER LOGIN above and sign in again.');
+      }
+      // Data left on this phone by another restaurant or test account must not mix in.
+      if (known is String && known != biz) await store.wipeLocal();
+      bizId = biz;
+      await store.setRole(role);
+      await store.setFlag('biz', biz);
+      await store.setFlag('bizUid', u.uid);
       return true;
     } catch (e) {
+      if (e is fs.FirebaseException && e.code == 'permission-denied') return _refuse(_notLinked);
       // Offline at start-up: use what we knew last time.
-      final cached = store.flag('biz');
-      if (cached is String) {
-        bizId = cached;
+      if (known is String && asOwner == null && store.flag('bizUid') == null) {
+        bizId = known;
         return true;
       }
       _error(e);
+      _retryLater();
       return false;
     }
+  }
+
+  Future<void> _checkOwnRestaurant(String biz) async {
+    try {
+      final owner = await _ownerUid();
+      if (owner == null || owner == biz || user?.uid != biz) return;
+      await _refuse(owner.isEmpty ? _noOwnerYet : _notLinked);
+    } catch (_) {} // offline: checked again next time
   }
 
   Map<String, Object?> _clean(Map<String, dynamic>? m) =>
@@ -190,10 +342,18 @@ class CloudSync extends ChangeNotifier implements CloudHook {
     syncing = true;
     status = 'Syncing…';
     notifyListeners();
-    final mergeKey = 'synced_$bizId';
+    final biz = bizId;
+    final mergeKey = 'synced2_$bizId';
     try {
+      await _flushOutbox();
       // First sign-in on this device: merge local data with the cloud.
+      // Phones from older versions do it once more, because changes made while
+      // they were still connecting never reached the cloud.
       if (store.flag(mergeKey) != true) {
+        final again = store.flag('synced_$bizId') == true;
+        final deleted = again
+            ? (await _col('bin').get()).docs.map((d) => d.id).toSet()
+            : const <String>{};
         for (final c in AppStore.syncedCollections) {
           final remote = await _col(c).get();
           final ids = remote.docs.map((d) => d.id).toSet();
@@ -202,8 +362,12 @@ class CloudSync extends ChangeNotifier implements CloudHook {
           var n = 0;
           for (final e in local.entries) {
             if (ids.contains(e.key)) continue;
-            if (c == 'items' && ids.isNotEmpty) {
-              // The cloud already has a menu: drop this device's sample menu.
+            final drop = again
+                // Deleted or closed on another phone: remove it here too.
+                ? c == 'tables' || (c != 'bin' && deleted.contains(e.key))
+                // The cloud already has a menu: drop this device's sample menu.
+                : c == 'items' && ids.isNotEmpty;
+            if (drop) {
               store.applyRemote(c, e.key, null);
               continue;
             }
@@ -225,6 +389,8 @@ class CloudSync extends ChangeNotifier implements CloudHook {
         store.flushRemote();
       }
 
+      if (bizId != biz) return; // signed out meanwhile
+
       // Live updates from other devices.
       for (final c in AppStore.syncedCollections) {
         _subs.add(_col(c).snapshots(includeMetadataChanges: true).listen((snap) {
@@ -242,14 +408,16 @@ class CloudSync extends ChangeNotifier implements CloudHook {
             );
           }
           store.flushRemote();
+          if (!snap.metadata.isFromCache) _retries = 0;
           _setSynced(snap.metadata.isFromCache);
-        }, onError: (Object e) => _error(e)));
+        }, onError: _listenFailed));
       }
       _subs.add(_root.collection('meta').doc('settings').snapshots().listen((d) {
         if (d.exists && !d.metadata.hasPendingWrites) {
-          store.applyRemoteSettings(_clean(d.data()));
+          _cloudSettings = _clean(d.data());
+          store.applyRemoteSettings(_cloudSettings);
         }
-      }, onError: (Object e) => _error(e)));
+      }, onError: _listenFailed));
 
       // Tell the owner this device is active (Active Devices list).
       _beat();
@@ -265,20 +433,45 @@ class CloudSync extends ChangeNotifier implements CloudHook {
             final r = (m.data()?['role'] as String?) ?? 'staff';
             if (r != store.role) store.setRole(r);
           }
-        }, onError: (Object e) => _error(e)));
+        }, onError: _listenFailed));
       }
     } catch (e) {
       _error(e);
+      _retryLater();
+    }
+  }
+
+  /// A live listener stops for good after an error, so start them all again.
+  void _listenFailed(Object e) {
+    _error(e);
+    _retryLater();
+  }
+
+  /// Sends everything that was saved while this phone was still connecting.
+  Future<void> _flushOutbox() async {
+    final waiting = store.outbox;
+    if (waiting.isEmpty) return;
+    await store.setFlag('outbox', null);
+    for (final e in waiting.entries) {
+      if (e.key == '#settings/') {
+        pushSettings(store.sharedSettings);
+        continue;
+      }
+      final cut = e.key.indexOf('/');
+      final col = e.key.substring(0, cut), id = e.key.substring(cut + 1);
+      if (e.value == 'del') {
+        remove(col, id);
+      } else {
+        final doc = store.localDocs(col)[id];
+        if (doc != null) push(col, id, doc);
+      }
     }
   }
 
   Future<void> _lostAccess() async {
     await _stopListening();
     await store.wipeLocal();
-    bizId = null;
-    status = 'Your access was removed by the owner.';
-    notifyListeners();
-    await FirebaseAuth.instance.signOut();
+    await _refuse('Your access was removed by the owner.');
   }
 
   void _setSynced(bool fromCache) {
@@ -319,10 +512,11 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   /// Sync button: reconnect and push everything waiting.
   Future<String> syncNow() async {
     if (!connected) return 'Sign in to cloud sync first (Settings → Cloud sync).';
-    try {
-      await _fs.disableNetwork();
-      await _fs.enableNetwork();
-    } catch (_) {}
+    if (_subs.isEmpty && !syncing) {
+      await _restart();
+    } else {
+      await _reconnect();
+    }
     _beat();
     final ok = await waitForUpload(timeout: const Duration(seconds: 15));
     return ok ? 'All changes saved to cloud' : 'No internet. Changes are safe on this device.';
@@ -383,71 +577,173 @@ class CloudSync extends ChangeNotifier implements CloudHook {
   // ---------------------------------------------------------------- CloudHook
   @override
   void push(String col, String id, Map<String, Object?> data) {
-    if (!connected) return;
+    if (!connected) {
+      store.queueOutbox(col, id, delete: false);
+      return;
+    }
     _track(_col(col).doc(id).set(data));
   }
 
   @override
   void remove(String col, String id) {
-    if (!connected) return;
+    if (!connected) {
+      store.queueOutbox(col, id, delete: true);
+      return;
+    }
     _track(_col(col).doc(id).delete());
   }
 
   @override
   void pushSettings(Map<String, Object?> data) {
-    if (!connected || !store.canManage) return;
-    _track(_root.collection('meta').doc('settings').set(data));
+    if (!connected) {
+      store.queueOutbox('#settings', '', delete: false);
+      return;
+    }
+    final doc = _root.collection('meta').doc('settings');
+    if (store.canManage) {
+      _track(doc.set(data));
+      return;
+    }
+    // Staff may change only these two; send just what is different.
+    final part = <String, Object?>{
+      for (final k in const ['biryaniIn', 'kotNotes'])
+        if (jsonEncode(data[k]) != jsonEncode(_cloudSettings[k] ?? (k == 'kotNotes' ? [] : {})))
+          k: data[k],
+    };
+    if (part.isNotEmpty) _track(doc.update(part));
   }
 
   // ---------------------------------------------------------------- Account
-  Future<String?> signIn(String email, String password) => _auth(() =>
-      FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password));
+  /// Owner login / staff login. Returns why it failed, or null when signed in.
+  Future<String?> signIn(String email, String password, {required bool owner}) async {
+    _signingIn = true;
+    notice = '';
+    try {
+      await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
+      await _onUser(FirebaseAuth.instance.currentUser, asOwner: owner);
+      return user == null ? notice : null;
+    } on FirebaseAuthException catch (e) {
+      return _authMessage(e);
+    } catch (e) {
+      return '$e';
+    } finally {
+      _signingIn = false;
+      notifyListeners();
+    }
+  }
 
-  /// New owner account (a new business).
-  Future<String?> signUp(String email, String password) => _auth(() => FirebaseAuth.instance
-      .createUserWithEmailAndPassword(email: email, password: password));
+  /// One time only, for a new or cleared database: creates the main owner.
+  /// The Firebase rules refuse it once an owner exists.
+  Future<String?> setupOwner(String email, String password) async {
+    _joining = true;
+    notice = '';
+    var created = false, claimed = false;
+    try {
+      final owner = await _ownerUid();
+      if (owner == null) return 'Publish the new Firebase rules first, then try again.';
+      if (owner.isNotEmpty) return 'An owner already exists. Ask the owner for an invite code.';
+      try {
+        await FirebaseAuth.instance
+            .createUserWithEmailAndPassword(email: email, password: password);
+        created = true;
+      } on FirebaseAuthException catch (e) {
+        if (e.code != 'email-already-in-use') rethrow;
+        await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
+      }
+      final u = FirebaseAuth.instance.currentUser!;
+      await _fs.collection('app').doc('main').set({
+        'ownerUid': u.uid,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+      });
+      claimed = true;
+      ownerExists = true;
+      await _fs.collection('users').doc(u.uid).set({'bizId': u.uid, 'email': u.email});
+      // A new owner starts empty: no old bills or sample items from this phone.
+      if (created) await store.wipeLocal();
+      await _onUser(u, asOwner: true);
+      return user == null ? notice : null;
+    } on FirebaseAuthException catch (e) {
+      return _authMessage(e);
+    } catch (e) {
+      if (claimed) {
+        await FirebaseAuth.instance.signOut();
+        return 'The owner account is created. Check the internet, then use OWNER LOGIN.';
+      }
+      try {
+        if (created) await FirebaseAuth.instance.currentUser?.delete();
+      } catch (_) {}
+      await FirebaseAuth.instance.signOut();
+      return 'Could not create the owner: $e';
+    } finally {
+      _joining = false;
+      notifyListeners();
+    }
+  }
 
-  /// Staff: create (or sign in to) an account and join a business with an invite code.
+  /// First time only: join the restaurant with an invite code from the owner.
+  /// Apart from the one-time owner setup, this is the only way a new email can get in.
   Future<String?> joinWithInvite(
       String email, String password, String code, String name) async {
     code = code.trim().toUpperCase();
+    if (code.isEmpty) return 'Enter the invite code from the owner.';
     _joining = true;
+    notice = '';
+    var created = false;
+    // Wrong code: don't leave a useless account behind.
+    Future<String> undo(String why) async {
+      final u = FirebaseAuth.instance.currentUser;
+      try {
+        if (created) await u?.delete();
+      } catch (_) {}
+      await FirebaseAuth.instance.signOut();
+      return why;
+    }
+
     try {
       try {
         await FirebaseAuth.instance
             .createUserWithEmailAndPassword(email: email, password: password);
+        created = true;
       } on FirebaseAuthException catch (e) {
         if (e.code != 'email-already-in-use') return _authMessage(e);
         await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
       }
       final u = FirebaseAuth.instance.currentUser!;
       final inv = await _fs.collection('invites').doc(code).get();
-      if (!inv.exists) {
-        await FirebaseAuth.instance.signOut();
-        return 'Invite code not found. Ask the owner for a new code.';
-      }
+      if (!inv.exists) return undo('Invite code not found. Ask the owner for a new code.');
       final biz = inv.data()!['bizId'] as String;
       final role = (inv.data()!['role'] as String?) ?? 'staff';
-      await _fs.collection('businesses').doc(biz).collection('members').doc(u.uid).set({
-        'email': u.email,
-        'name': name.trim().isEmpty ? (u.email ?? '') : name.trim(),
-        'role': role,
-        'code': code,
-        'active': true,
-        'joinedAt': DateTime.now().millisecondsSinceEpoch,
-      });
+      if (biz == u.uid) return undo('This is the main owner email. Use OWNER LOGIN.');
+      final member =
+          _fs.collection('businesses').doc(biz).collection('members').doc(u.uid);
+      final old = await member.get();
+      if (old.exists && old.data()?['active'] != true) {
+        return undo('The owner removed this email. Ask them to tap "Give access again".');
+      }
+      if (!old.exists) {
+        await member.set({
+          'email': u.email,
+          'name': name.trim().isEmpty ? (u.email ?? '') : name.trim(),
+          'role': role,
+          'code': code,
+          'active': true,
+          'joinedAt': DateTime.now().millisecondsSinceEpoch,
+        });
+      }
       await _fs.collection('users').doc(u.uid).set({'bizId': biz, 'email': u.email});
+      // The code has done its job; nobody else can use it.
+      unawaited(_fs.collection('invites').doc(code).delete().catchError((Object _) {}));
       // Start clean so this phone's test data doesn't go into the business.
       await store.wipeLocal();
-      _joining = false;
       await _onUser(u);
-      return null;
+      return user == null ? notice : null;
     } on FirebaseAuthException catch (e) {
       return _authMessage(e);
     } catch (e) {
-      return '$e';
+      return undo('Could not join: $e');
     } finally {
       _joining = false;
+      notifyListeners();
     }
   }
 
@@ -494,31 +790,11 @@ class CloudSync extends ChangeNotifier implements CloudHook {
               (d.data()['name'] as String?) ?? ''))
           .toList());
 
-  /// The main owner + 2 co-owners; up to 5 staff.
-  static const maxOwners = 3;
-  static const maxStaff = 5;
 
   /// Owner: forget an old phone so its slot can be used again.
   Future<void> removeDevice(String id) => _root.collection('devices').doc(id).delete();
 
   Future<String> createInvite(String role, String name) async {
-    final members = await _root.collection('members').where('active', isEqualTo: true).get();
-    final pending = await _fs.collection('invites').where('bizId', isEqualTo: bizId).get();
-    bool isOwnerRole(Map<String, dynamic> d) => d['role'] == 'owner';
-    if (role == 'owner') {
-      final n = members.docs.where((d) => isOwnerRole(d.data())).length +
-          pending.docs.where((d) => isOwnerRole(d.data())).length;
-      if (n + 1 >= maxOwners) {
-        throw 'Up to $maxOwners owner logins (you + ${maxOwners - 1} more). '
-            'Remove an owner or an unused owner invite first.';
-      }
-    } else {
-      final n = members.docs.where((d) => !isOwnerRole(d.data())).length +
-          pending.docs.where((d) => !isOwnerRole(d.data())).length;
-      if (n >= maxStaff) {
-        throw 'Up to $maxStaff staff logins. Remove a staff member or an unused invite first.';
-      }
-    }
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final r = Random.secure();
     final code = List.generate(6, (_) => chars[r.nextInt(chars.length)]).join();
@@ -539,17 +815,6 @@ class CloudSync extends ChangeNotifier implements CloudHook {
 
   Future<void> setMemberRole(String uid, String role) =>
       _root.collection('members').doc(uid).update({'role': role});
-
-  Future<String?> _auth(Future<UserCredential> Function() f) async {
-    try {
-      await f();
-      return null;
-    } on FirebaseAuthException catch (e) {
-      return _authMessage(e);
-    } catch (e) {
-      return '$e';
-    }
-  }
 
   String _authMessage(FirebaseAuthException e) => switch (e.code) {
         'invalid-email' => 'That email address is not valid.',

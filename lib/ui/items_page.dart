@@ -55,7 +55,7 @@ class _ItemsPageState extends State<ItemsPage> {
             onSelected: (v) => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => v == 'arrange' ? const ArrangeItemsPage() : const BiryaniCountsPage())),
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'arrange', child: Text('Arrange items (drag order)')),
+              PopupMenuItem(value: 'arrange', child: Text('Swap / arrange items')),
               PopupMenuItem(value: 'biryani', child: Text('Biryani counts')),
             ],
           ),
@@ -206,7 +206,7 @@ class ItemCard extends StatelessWidget {
                     Text(i.barcode, style: const TextStyle(fontSize: 13, color: Colors.black54)),
                   const SizedBox(height: 2),
                   Text('${money(i.price)}${i.unit.isEmpty ? '' : ' / ${i.unit}'}',
-                      style: const TextStyle(fontSize: 16, color: Ezo.blue, fontWeight: FontWeight.w600)),
+                      style: const TextStyle(fontSize: 22, color: Ezo.blue, fontWeight: FontWeight.w900)),
                   if (i.trackStock)
                     Text('Current Stock: $stock',
                         style: TextStyle(
@@ -317,7 +317,6 @@ class _ItemFormPageState extends State<ItemFormPage> {
   late String _unit = widget.item?.unit ?? '';
   late String _image = widget.item?.image ?? '';
   late bool _track = widget.item?.trackStock ?? false;
-  late int _gst = widget.item?.gst ?? 5;
   late bool _veg = widget.item?.veg ?? true;
   late bool _active = widget.item?.active ?? true;
   late bool _fav = widget.item?.favourite ?? false;
@@ -354,7 +353,6 @@ class _ItemFormPageState extends State<ItemFormPage> {
       category: _cat.isEmpty ? 'General' : _cat,
       price: parsePaise(_price.text) ?? 0,
       cost: parsePaise(_cost.text) ?? 0,
-      gst: _gst,
       veg: _veg,
       active: _active,
       trackStock: _track,
@@ -381,7 +379,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
       appBar: EzoBar(
         title: editing ? 'Edit Item' : 'New Item',
         actions: [
-          if (editing)
+          if (editing && store.isOwner)
             IconButton(
               icon: const Icon(Icons.delete_outline, size: 28),
               onPressed: () async {
@@ -520,19 +518,6 @@ class _ItemFormPageState extends State<ItemFormPage> {
                 decoration: ezoField('Biryani count (Single 1, Family 4, not biryani 0)'),
               ),
               const SizedBox(height: 18),
-              EzoExpand(label: 'GST AND TAX (OPTIONAL)', children: [
-                const Text('GST rate', style: TextStyle(fontSize: 15)),
-                const SizedBox(height: 6),
-                Wrap(spacing: 8, children: [
-                  for (final g in const [0, 5, 12, 18, 28])
-                    ChoiceChip(
-                      label: Text('$g%'),
-                      selected: _gst == g,
-                      onSelected: (_) => setState(() => _gst = g),
-                    ),
-                ]),
-              ]),
-              const SizedBox(height: 12),
               EzoExpand(
                 label: 'PRODUCT DETAILS (OPTIONAL)',
                 initiallyOpen: editing && widget.item!.barcode.isNotEmpty,

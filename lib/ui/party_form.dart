@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// EZO "New Party": CUSTOMER / SUPPLIER + Table tick, name, phone,
-/// category, billing address, "GST AND OTHER (OPTIONAL)", SAVE.
+/// category, billing address, "OTHER (OPTIONAL)", SAVE.
 class PartyFormPage extends StatefulWidget {
   final Party? party;
   final PartyType initialType;
@@ -21,7 +21,6 @@ class _PartyFormPageState extends State<PartyFormPage> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.party?.name ?? '');
   late final _phone = TextEditingController(text: widget.party?.phone ?? '');
-  late final _gstin = TextEditingController(text: widget.party?.gstin ?? '');
   late final _address = TextEditingController(text: widget.party?.address ?? '');
   late final _opening = TextEditingController(
       text: widget.party == null || widget.party!.opening == 0
@@ -36,7 +35,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
 
   @override
   void dispose() {
-    for (final c in [_name, _phone, _gstin, _address, _opening]) {
+    for (final c in [_name, _phone, _address, _opening]) {
       c.dispose();
     }
     super.dispose();
@@ -52,7 +51,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
       phone: _phone.text.trim(),
       type: _type,
       opening: _toReceive ? amt : -amt,
-      gstin: _gstin.text.trim().toUpperCase(),
+      gstin: widget.party?.gstin ?? '',
       address: _address.text.trim(),
       category: _table ? 'Tables' : _category,
       favourite: _fav || _table,
@@ -72,7 +71,7 @@ class _PartyFormPageState extends State<PartyFormPage> {
       appBar: EzoBar(
         title: editing ? 'Edit Party' : 'New Party',
         actions: [
-          if (editing && store.canManage)
+          if (editing && store.isOwner)
             IconButton(
               icon: const Icon(Icons.delete_outline, size: 28),
               onPressed: () async {
@@ -168,16 +167,9 @@ class _PartyFormPageState extends State<PartyFormPage> {
               ),
               const SizedBox(height: 22),
               EzoExpand(
-                label: 'GST AND OTHER (OPTIONAL)',
-                initiallyOpen: editing && (widget.party!.gstin.isNotEmpty || widget.party!.opening != 0),
+                label: 'OTHER (OPTIONAL)',
+                initiallyOpen: editing && widget.party!.opening != 0,
                 children: [
-                  TextFormField(
-                    controller: _gstin,
-                    textCapitalization: TextCapitalization.characters,
-                    style: const TextStyle(fontSize: 19),
-                    decoration: ezoField('GSTIN'),
-                  ),
-                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _opening,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),

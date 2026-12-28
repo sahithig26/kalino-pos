@@ -9,6 +9,7 @@ import '../data/store.dart';
 import '../print/receipt.dart';
 import '../util/file_save.dart';
 import '../util/format.dart';
+import 'item_tools.dart';
 import 'reports_page.dart';
 import 'sales_page.dart' show PeriodPicker;
 import 'shell.dart';
@@ -141,6 +142,7 @@ class ReportsPage extends StatelessWidget {
 
   // ---------------------------------------------------------------- builders
   static ReportTable itemSaleReport(AppStore s, DateSpan sp) => _itemSale(s, sp);
+  static bool isItemSale(ReportBuilder b) => b == _itemSale || b == itemSaleReport;
   static ReportTable discountReport(AppStore s, DateSpan sp) => _discount(s, sp);
 
   /// Swiggy / Zomato bills (not part of counter cash).
@@ -254,12 +256,12 @@ class ReportsPage extends StatelessWidget {
     final rows = <List<String>>[];
     for (final v in l) {
       final cost = v.lines.fold(0, (a, x) => a + x.qty * (s.itemById(x.itemId)?.cost ?? 0));
-      final sale = v.totals.taxable;
+      final sale = v.totals.total;
       ts += sale;
       tc += cost;
       rows.add([voucherNo(v, s.settings), fmtDate(v.dateTime), _m(sale), _m(cost), _m(sale - cost)]);
     }
-    return ReportTable(['No', 'Date', 'Sale (excl. GST)', 'Cost', 'Profit'], rows,
+    return ReportTable(['No', 'Date', 'Sale', 'Cost', 'Profit'], rows,
         total: ['Total', '', _m(ts), _m(tc), _m(ts - tc)]);
   }
 
@@ -281,10 +283,10 @@ class ReportsPage extends StatelessWidget {
   }
 
   static ReportTable _partyDetails(AppStore s, DateSpan sp) => ReportTable(
-        ['Party', 'Type', 'Phone', 'Category', 'GSTIN'],
+        ['Party', 'Type', 'Phone', 'Category'],
         [
           for (final x in s.parties)
-            [x.name, x.type == PartyType.customer ? 'Customer' : 'Supplier', x.phone, x.category, x.gstin]
+            [x.name, x.type == PartyType.customer ? 'Customer' : 'Supplier', x.phone, x.category]
         ],
       );
 
@@ -345,8 +347,8 @@ class ReportsPage extends StatelessWidget {
   }
 
   static ReportTable _itemReport(AppStore s, DateSpan sp) => ReportTable(
-        ['Item', 'Category', 'Sell price', 'Purchase price', 'GST'],
-        [for (final i in s.items) [i.name, i.category, _m(i.price), i.cost == 0 ? '' : _m(i.cost), '${i.gst}%']],
+        ['Item', 'Category', 'Sell price', 'Purchase price'],
+        [for (final i in s.items) [i.name, i.category, _m(i.price), i.cost == 0 ? '' : _m(i.cost)]],
       );
 
   static ReportTable _itemDetails(AppStore s, DateSpan sp) => ReportTable(
@@ -497,6 +499,16 @@ class _SimpleReportPageState extends State<SimpleReportPage> {
               _range = r;
               _custom = c;
             }),
+          ),
+        if (store.isOwner && ReportsPage.isItemSale(widget.builder))
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.swap_vert),
+              label: const Text('SWAP ITEMS (change order)'),
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const ArrangeItemsPage())),
+            ),
           ),
         const SizedBox(height: 10),
         if (t.rows.isNotEmpty && _devices != null && store.settings.strictSync && !_showAnyway)

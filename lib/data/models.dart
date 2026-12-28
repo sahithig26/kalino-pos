@@ -20,7 +20,7 @@ class Item {
   String category;
   int price; // sale price, paise
   int cost; // purchase price, paise (0 = not set)
-  int gst; // percent: 0, 5, 12, 18, 28
+  int gst; // no longer used (GST removed); kept so old data still loads
   bool veg;
   bool active;
   bool trackStock;
@@ -38,7 +38,7 @@ class Item {
     this.category = 'General',
     required this.price,
     this.cost = 0,
-    this.gst = 5,
+    this.gst = 0,
     this.veg = true,
     this.active = true,
     this.trackStock = false,
@@ -165,8 +165,8 @@ class SaleLine {
 
   int get amount => qty * price;
 
-  SaleLine copy() =>
-      SaleLine(itemId: itemId, name: name, qty: qty, price: price, gst: gst);
+  SaleLine copy({int? gst}) => SaleLine(
+      itemId: itemId, name: name, qty: qty, price: price, gst: gst ?? this.gst);
 
   Map<String, Object?> toMap() =>
       {'itemId': itemId, 'name': name, 'qty': qty, 'price': price, 'gst': gst};
@@ -179,6 +179,8 @@ class SaleLine {
         gst: _i(m['gst']),
       );
 }
+
+List<String> _strings(Object? v) => ((v as List?) ?? const []).map((e) => '$e').toList();
 
 List<SaleLine> _lines(Object? v) => ((v as List?) ?? const [])
     .map((e) => SaleLine.fromMap(Map<String, Object?>.from(e as Map)))
@@ -225,7 +227,7 @@ extension VKindLabel on VKind {
         VKind.order => 'Order',
       };
   String get title => switch (this) {
-        VKind.sale => 'TAX INVOICE',
+        VKind.sale => 'BILL',
         VKind.purchase => 'PURCHASE',
         VKind.estimate => 'ESTIMATE',
         VKind.order => 'ORDER',
@@ -256,11 +258,9 @@ class Totals {
     required this.roundOff,
     required this.total,
   });
-  int get cgst => tax ~/ 2;
-  int get sgst => tax - cgst;
 }
 
-/// Discount is spread across lines before GST, as GST rules require.
+/// New bills have no tax. The tax part is kept only so old bills keep their totals.
 Totals computeTotals(List<SaleLine> lines, bool gstInclusive, int discount) {
   final gross = lines.fold<int>(0, (s, l) => s + l.amount);
   final d = discount < 0 ? 0 : (discount > gross ? gross : discount);
@@ -291,23 +291,6 @@ Totals computeTotals(List<SaleLine> lines, bool gstInclusive, int discount) {
   );
 }
 
-/// GST split per rate: rate -> [taxable, tax]
-Map<int, List<int>> gstByRate(List<SaleLine> lines, bool inclusive, int discount) {
-  final gross = lines.fold<int>(0, (s, l) => s + l.amount);
-  final d = discount < 0 ? 0 : (discount > gross ? gross : discount);
-  final f = gross == 0 ? 1.0 : (gross - d) / gross;
-  final out = <int, List<double>>{};
-  for (final l in lines) {
-    final amt = l.amount * f;
-    final double t = inclusive ? amt * 100 / (100 + l.gst) : amt;
-    final double x = inclusive ? amt - t : amt * l.gst / 100;
-    final e = out.putIfAbsent(l.gst, () => [0, 0]);
-    e[0] += t;
-    e[1] += x;
-  }
-  return out.map((k, v) => MapEntry(k, [v[0].round(), v[1].round()]));
-}
-
 // ---------------------------------------------------------------- Voucher
 
 /// A sale bill, purchase bill, estimate or order.
@@ -331,6 +314,7 @@ class Sale {
   bool cancelled;
   String? convertedTo; // estimate/order -> sale id
   bool starred; // flagged by staff for the owner to check (cancelled / mistake)
+  final List<String> kotIds; // KOTs of this bill, deleted together with it
   /// Money received, split by mode (paise). Null on older bills,
   /// where the whole bill was paid in [mode].
   final int? upiAmt;
@@ -359,7 +343,8 @@ class Sale {
     this.upiAmt,
     this.cashAmt,
     this.starred = false,
-  });
+    List<String>? kotIds,
+  }) : kotIds = kotIds ?? [];
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(date);
 
@@ -428,6 +413,7 @@ class Sale {
         if (upiAmt != null) 'upiAmt': upiAmt,
         if (cashAmt != null) 'cashAmt': cashAmt,
         'starred': starred,
+        'kotIds': kotIds,
       };
 
   factory Sale.fromMap(Map<String, Object?> m) => Sale(
@@ -452,6 +438,7 @@ class Sale {
         upiAmt: m['upiAmt'] == null ? null : _i(m['upiAmt']),
         cashAmt: m['cashAmt'] == null ? null : _i(m['cashAmt']),
         starred: _b(m['starred']),
+        kotIds: _strings(m['kotIds']),
       );
 }
 
@@ -586,6 +573,7 @@ class TableOrder {
   String lockedBy; // device id currently editing this table
   String lockedLabel; // shown to others, e.g. "device A"
   int lockedAt;
+  List<String> kotIds; // KOTs sent for this order so far
 
   TableOrder({
     required this.id,
@@ -598,8 +586,10 @@ class TableOrder {
     this.lockedBy = '',
     this.lockedLabel = '',
     this.lockedAt = 0,
+    List<String>? kotIds,
   })  : lines = lines ?? [],
-        sent = sent ?? {};
+        sent = sent ?? {},
+        kotIds = kotIds ?? [];
 
   int get gross => lines.fold(0, (s, l) => s + l.amount);
 
@@ -630,6 +620,7 @@ class TableOrder {
         'lockedBy': lockedBy,
         'lockedLabel': lockedLabel,
         'lockedAt': lockedAt,
+        'kotIds': kotIds,
       };
 
   factory TableOrder.fromMap(Map<String, Object?> m) => TableOrder(
@@ -644,6 +635,7 @@ class TableOrder {
         lockedBy: _s(m['lockedBy']),
         lockedLabel: _s(m['lockedLabel']),
         lockedAt: _i(m['lockedAt']),
+        kotIds: _strings(m['kotIds']),
       );
 }
 
@@ -734,7 +726,48 @@ class Kot {
       );
 }
 
+/// The KOTs that belong to a bill, so they can be removed with it.
+/// KOTs shared with another bill or a running table (after a split) are kept.
+List<Kot> kotsOfBill(
+    Sale v, Iterable<Kot> kots, Iterable<Sale> bills, Iterable<TableOrder> tables) {
+  if (v.kind != VKind.sale) return const [];
+  final shared = <String>{
+    for (final b in bills)
+      if (b.id != v.id) ...b.kotIds,
+    for (final t in tables) ...t.kotIds,
+  };
+  if (v.kotIds.isNotEmpty) {
+    return kots.where((k) => v.kotIds.contains(k.id) && !shared.contains(k.id)).toList();
+  }
+  // Bills made before KOTs were linked: same table name, sent after that
+  // table's previous bill and up to the moment this bill was saved.
+  final names = <String>{
+    if (v.partyName.isNotEmpty) v.partyName,
+    if (v.table.isNotEmpty) ...[v.table, 'Table ${v.table}'],
+  };
+  if (names.isEmpty) return const [];
+  var from = v.date - 12 * 60 * 60 * 1000;
+  for (final b in bills) {
+    if (b.id == v.id || b.kind != VKind.sale) continue;
+    if (b.partyName != v.partyName || b.table != v.table) continue;
+    if (b.date < v.date && b.date + 5000 > from) from = b.date + 5000;
+  }
+  return kots
+      .where((k) =>
+          names.contains(k.label) &&
+          k.date > from &&
+          k.date <= v.date + 5000 &&
+          !shared.contains(k.id))
+      .toList();
+}
+
+/// "3" -> "Table 3"; names such as "TABLE 1-B" stay as they are.
+String tableText(String t) => int.tryParse(t.trim()) != null ? 'Table ${t.trim()}' : t.trim();
+
 // ---------------------------------------------------------------- Settings
+
+/// Ready-made kitchen notes; the restaurant can add its own.
+const defaultKotNotes = ['Spicy', 'Medium spicy', 'Less spicy'];
 
 class Settings {
   String bizName;
@@ -760,6 +793,7 @@ class Settings {
   List<String> partyOrder; // custom order of parties (tables) on the sale screen
   List<String> itemOrder; // custom order of items (billing grid, item-wise report)
   Map<String, int> biryaniIn; // 'yyyy-mm-dd' -> biryanis made that day
+  List<String> kotNotes; // notes added with "+ NEW NOTE"
 
   Settings({
     this.bizName = 'Kalino Biryani House',
@@ -785,12 +819,14 @@ class Settings {
     List<String>? partyOrder,
     List<String>? itemOrder,
     Map<String, int>? biryaniIn,
+    List<String>? kotNotes,
   })  : itemCats = itemCats ?? [],
         partyCats = partyCats ?? [],
         tableOrder = tableOrder ?? [],
         partyOrder = partyOrder ?? [],
         itemOrder = itemOrder ?? [],
-        biryaniIn = biryaniIn ?? {};
+        biryaniIn = biryaniIn ?? {},
+        kotNotes = kotNotes ?? [];
 
   Map<String, Object?> toMap() => {
         'bizName': bizName,
@@ -816,6 +852,7 @@ class Settings {
         'partyOrder': partyOrder,
         'itemOrder': itemOrder,
         'biryaniIn': biryaniIn,
+        'kotNotes': kotNotes,
       };
 
   factory Settings.fromMap(Map<String, Object?> m) => Settings(
@@ -844,6 +881,7 @@ class Settings {
         biryaniIn: {
           for (final e in ((m['biryaniIn'] as Map?) ?? const {}).entries) '${e.key}': _i(e.value)
         },
+        kotNotes: _strings(m['kotNotes']),
       );
 
   Settings copy() => Settings.fromMap(toMap());

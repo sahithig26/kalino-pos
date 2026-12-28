@@ -42,16 +42,12 @@ class ReportData {
   int _sum(Iterable<Sale> l) => l.fold(0, (a, v) => a + v.totals.total);
 
   int get salesTotal => _sum(sales);
-  int get salesTaxable => sales.fold(0, (a, v) => a + v.totals.taxable);
-  int get salesTax => sales.fold(0, (a, v) => a + v.totals.tax);
   int get salesDiscount => sales.fold(0, (a, v) => a + v.totals.discount);
   int get purchaseTotal => _sum(purchases);
-  int get purchaseTaxable => purchases.fold(0, (a, v) => a + v.totals.taxable);
-  int get purchaseTax => purchases.fold(0, (a, v) => a + v.totals.tax);
   int get expenseTotal => expenses.fold(0, (a, e) => a + e.amount);
   int get inTotal => moneyIn.fold(0, (a, p) => a + p.amount);
   int get outTotal => moneyOut.fold(0, (a, p) => a + p.amount);
-  int get profit => salesTaxable - purchaseTaxable - expenseTotal;
+  int get profit => salesTotal - purchaseTotal - expenseTotal;
 
   /// Sales money by how it was paid: Cash, UPI, Due (unpaid).
   Map<String, int> get byMode => {
@@ -100,22 +96,9 @@ class ReportData {
     }
     return m;
   }
-
-  /// rate -> [taxable, tax]
-  Map<int, List<int>> gst(List<Sale> list) {
-    final m = <int, List<int>>{};
-    for (final v in list) {
-      gstByRate(v.lines, v.gstInclusive, v.discount).forEach((rate, x) {
-        final e = m.putIfAbsent(rate, () => [0, 0]);
-        e[0] += x[0];
-        e[1] += x[1];
-      });
-    }
-    return m;
-  }
 }
 
-/// 1.1 Business Report: the full summary with GST, P&L and exports.
+/// 1.1 Business Report: the full summary with P&L and exports.
 class BusinessReportPage extends StatefulWidget {
   const BusinessReportPage({super.key});
   @override
@@ -161,9 +144,6 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
           ]),
         );
 
-    final gstOut = r.gst(r.sales);
-    final gstIn = r.gst(r.purchases);
-    final rates = {...gstOut.keys, ...gstIn.keys}.toList()..sort();
     final items = r.itemSales;
     final days = r.daySales;
     final exp = r.expenseByCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
@@ -180,7 +160,6 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
             PopupMenuItem(value: 'pdf', child: Text('Report as PDF')),
             PopupMenuItem(value: 'sales', child: Text('Sales register (Excel CSV)')),
             PopupMenuItem(value: 'items', child: Text('Item-wise sales (Excel CSV)')),
-            PopupMenuItem(value: 'gst', child: Text('GST summary (Excel CSV)')),
             PopupMenuItem(value: 'expenses', child: Text('Expenses (Excel CSV)')),
           ],
         ),
@@ -222,8 +201,7 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
               StatCard('Purchases', money(r.purchaseTotal), sub: '${r.purchases.length} bills'),
               StatCard('Expenses', money(r.expenseTotal), color: Colors.red.shade700),
               StatCard('Approx. profit', money(r.profit),
-                  color: r.profit >= 0 ? Colors.green.shade700 : Colors.red.shade700,
-                  sub: 'before GST'),
+                  color: r.profit >= 0 ? Colors.green.shade700 : Colors.red.shade700),
               StatCard('Money in', money(r.inTotal), color: Colors.green.shade700),
               StatCard('Money out', money(r.outTotal), color: Colors.red.shade700),
               StatCard('Cash in hand (period)', money(r.cashFlow)),
@@ -237,8 +215,6 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
             row('Items total (before discount)',
                 money(r.sales.fold(0, (a, v) => a + v.totals.gross))),
             row('Discount given', money(r.salesDiscount)),
-            row('Taxable value', money(r.salesTaxable)),
-            row('GST collected', money(r.salesTax)),
             row('Net sales', money(r.salesTotal), bold: true),
             row('Average bill',
                 r.sales.isEmpty ? '-' : money(r.salesTotal ~/ r.sales.length)),
@@ -246,32 +222,14 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
             for (final e in r.byMode.entries) row(e.key, money(e.value)),
           ]),
           section('Profit & loss (approx.)', [
-            row('Sales (taxable value)', money(r.salesTaxable)),
-            row('Purchases (taxable value)', '-${money(r.purchaseTaxable)}'),
+            row('Sales', money(r.salesTotal)),
+            row('Purchases', '-${money(r.purchaseTotal)}'),
             row('Expenses', '-${money(r.expenseTotal)}'),
             const Divider(),
             row('Profit', money(r.profit),
                 bold: true, color: r.profit >= 0 ? Colors.green.shade700 : Colors.red.shade700),
             const Text(
                 'Simple estimate: does not count opening/closing stock. Ask your CA for final accounts.',
-                style: TextStyle(fontSize: 11, color: Colors.grey)),
-          ]),
-          section('GST summary (for your CA)', [
-            if (rates.isEmpty) const Text('No GST in this period'),
-            for (final rate in rates) ...[
-              Text('GST $rate%', style: const TextStyle(fontWeight: FontWeight.w600)),
-              row('  Sales taxable / GST',
-                  '${money(gstOut[rate]?[0] ?? 0)} / ${money(gstOut[rate]?[1] ?? 0)}'),
-              row('  Purchase taxable / GST',
-                  '${money(gstIn[rate]?[0] ?? 0)} / ${money(gstIn[rate]?[1] ?? 0)}'),
-            ],
-            const Divider(),
-            row('Output GST (sales)', money(r.salesTax)),
-            row('  CGST / SGST', '${money(r.salesTax ~/ 2)} / ${money(r.salesTax - r.salesTax ~/ 2)}'),
-            row('Input GST (purchases)', money(r.purchaseTax)),
-            row('Difference', money(r.salesTax - r.purchaseTax), bold: true),
-            const Text(
-                'Restaurants on 5% GST usually cannot claim input credit. Confirm with your CA.',
                 style: TextStyle(fontSize: 11, color: Colors.grey)),
           ]),
           section('Top items', [
@@ -324,13 +282,12 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
         case 'sales':
           await _saveCsv('sales_$tag.csv', [
             ['Bill No', 'Date', 'Time', 'Customer', 'Type', 'Table', 'Payment', 'Items total',
-              'Discount', 'Taxable', 'CGST', 'SGST', 'Round off', 'Total', 'Status'],
+              'Discount', 'Round off', 'Total', 'Status'],
             for (final v in store.vouchers.where((v) => v.kind == VKind.sale && r.span.has(v.dateTime)))
               [
                 voucherNo(v, st), fmtDate(v.dateTime), fmtTime(v.dateTime), v.partyName,
                 v.orderType.label, v.table, v.payLabel, _r(v.totals.gross), _r(v.totals.discount),
-                _r(v.totals.taxable), _r(v.totals.cgst), _r(v.totals.sgst), _r(v.totals.roundOff),
-                _r(v.totals.total), v.cancelled ? 'Cancelled' : 'OK',
+                _r(v.totals.roundOff), _r(v.totals.total), v.cancelled ? 'Cancelled' : 'OK',
               ],
           ]);
           return;
@@ -338,22 +295,6 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
           await _saveCsv('item_sales_$tag.csv', [
             ['Item', 'Qty', 'Amount'],
             for (final e in r.itemSales) [e.key, e.value[0], _r(e.value[1])],
-          ]);
-          return;
-        case 'gst':
-          final out = r.gst(r.sales), inn = r.gst(r.purchases);
-          final rates = {...out.keys, ...inn.keys}.toList()..sort();
-          await _saveCsv('gst_$tag.csv', [
-            ['GST rate %', 'Sales taxable', 'Sales CGST', 'Sales SGST', 'Purchase taxable', 'Purchase GST'],
-            for (final rate in rates)
-              [
-                rate,
-                _r(out[rate]?[0] ?? 0),
-                _r((out[rate]?[1] ?? 0) ~/ 2),
-                _r((out[rate]?[1] ?? 0) - (out[rate]?[1] ?? 0) ~/ 2),
-                _r(inn[rate]?[0] ?? 0),
-                _r(inn[rate]?[1] ?? 0),
-              ],
           ]);
           return;
         case 'expenses':
@@ -393,7 +334,6 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
         padding: const pw.EdgeInsets.only(top: 6, bottom: 4),
         child: pw.Text(t, style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)));
 
-    final out = r.gst(r.sales);
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(28),
@@ -408,17 +348,11 @@ class _BusinessReportPageState extends State<BusinessReportPage> {
           ['Expenses', m(r.expenseTotal)],
           ['Money in', m(r.inTotal)],
           ['Money out', m(r.outTotal)],
-          ['Approx. profit (before GST)', m(r.profit)],
-          ['GST collected', m(r.salesTax)],
+          ['Approx. profit', m(r.profit)],
         ]),
         h('Payment modes'),
         table(['Mode', 'Sales'], [
           for (final e in r.byMode.entries) [e.key, m(e.value)],
-        ]),
-        h('GST on sales'),
-        table(['Rate', 'Taxable', 'CGST', 'SGST'], [
-          for (final e in (out.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
-            ['${e.key}%', m(e.value[0]), m(e.value[1] ~/ 2), m(e.value[1] - e.value[1] ~/ 2)],
         ]),
         h('Item-wise sales'),
         table(['Item', 'Qty', 'Amount'], [

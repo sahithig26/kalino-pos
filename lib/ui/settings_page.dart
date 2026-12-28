@@ -25,7 +25,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late Settings _s;
-  late final TextEditingController _name, _address, _phone, _gstin, _footer, _prefix, _upi,
+  late final TextEditingController _name, _address, _phone, _footer, _prefix, _upi,
       _tables, _help;
   bool _busy = false;
 
@@ -36,7 +36,6 @@ class _SettingsPageState extends State<SettingsPage> {
     _name = TextEditingController(text: _s.bizName);
     _address = TextEditingController(text: _s.address);
     _phone = TextEditingController(text: _s.phone);
-    _gstin = TextEditingController(text: _s.gstin);
     _footer = TextEditingController(text: _s.footer);
     _prefix = TextEditingController(text: _s.billPrefix);
     _upi = TextEditingController(text: _s.upiId);
@@ -46,7 +45,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
-    for (final c in [_name, _address, _phone, _gstin, _footer, _prefix, _upi, _tables, _help]) {
+    for (final c in [_name, _address, _phone, _footer, _prefix, _upi, _tables, _help]) {
       c.dispose();
     }
     super.dispose();
@@ -58,7 +57,6 @@ class _SettingsPageState extends State<SettingsPage> {
       ..bizName = _name.text.trim().isEmpty ? 'My Restaurant' : _name.text.trim()
       ..address = _address.text.trim()
       ..phone = _phone.text.trim()
-      ..gstin = _gstin.text.trim().toUpperCase()
       ..footer = _footer.text.trim()
       ..billPrefix = _prefix.text.trim()
       ..upiId = _upi.text.trim()
@@ -191,12 +189,6 @@ class _SettingsPageState extends State<SettingsPage> {
               decoration: const InputDecoration(labelText: 'Phone')),
           const SizedBox(height: 12),
           TextField(
-              controller: _gstin,
-              textCapitalization: TextCapitalization.characters,
-              decoration:
-                  const InputDecoration(labelText: 'GSTIN (leave empty if not registered)')),
-          const SizedBox(height: 12),
-          TextField(
               controller: _footer,
               decoration: const InputDecoration(labelText: 'Bill footer message')),
           const SizedBox(height: 12),
@@ -226,13 +218,6 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: (v) => setState(() => _s.upiQrOnBill = v),
           ),
           const _Head('Billing'),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Item prices include GST'),
-            subtitle: const Text('On: ₹250 item = ₹250 on bill. Off: GST is added on top.'),
-            value: _s.gstInclusive,
-            onChanged: (v) => setState(() => _s.gstInclusive = v),
-          ),
           TextField(
             controller: _tables,
             keyboardType: TextInputType.number,
@@ -281,7 +266,7 @@ class _SettingsPageState extends State<SettingsPage> {
             title: const Text('KOT mode on this phone'),
             subtitle: const Text(
                 'Turns this phone into the kitchen screen: new KOTs from other phones appear as '
-                'slips with a beep. Tap DONE when food is ready. Works for owner and staff.'),
+                'slips and a bell rings for 3 seconds. Tap DONE when food is ready. Works for owner and staff.'),
             value: store.flag('kotMode') == true,
             onChanged: (v) => store.setFlag('kotMode', v),
           ),

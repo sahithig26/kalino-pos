@@ -16,6 +16,20 @@ class ArrangeItemsPage extends StatefulWidget {
 
 class _ArrangeItemsPageState extends State<ArrangeItemsPage> {
   List<Item>? _order;
+  String? _first; // tapped item, waiting for the one to swap with
+
+  void _tap(Item i) => setState(() {
+        if (_first == null || _first == i.id) {
+          _first = _first == i.id ? null : i.id;
+          return;
+        }
+        final a = _order!.indexWhere((x) => x.id == _first);
+        final b = _order!.indexWhere((x) => x.id == i.id);
+        final keep = _order![a];
+        _order![a] = _order![b];
+        _order![b] = keep;
+        _first = null;
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +37,7 @@ class _ArrangeItemsPageState extends State<ArrangeItemsPage> {
     _order ??= store.orderedItems(store.items);
     return Scaffold(
       backgroundColor: Ezo.bg,
-      appBar: EzoBar(title: 'Arrange Items', actions: [
+      appBar: EzoBar(title: 'Swap / Arrange Items', actions: [
         TextButton(
           style: TextButton.styleFrom(foregroundColor: Colors.white),
           onPressed: () async {
@@ -40,26 +54,33 @@ class _ArrangeItemsPageState extends State<ArrangeItemsPage> {
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Text(
-              'Drag ≡ to move an item up or down. Billing shows items in this order inside each '
-              'category, and the item-wise sale report uses it too.',
+              'Tap one item, then another, to swap their places. Or drag ≡ to move an item. '
+              'Then tap SAVE. The item-wise sale report and billing both use this order.',
               style: TextStyle(fontSize: 13, color: Colors.black54)),
         ),
         Expanded(
           child: ReorderableListView(
+            buildDefaultDragHandles: false,
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 30),
             onReorder: (a, b) => setState(() {
               if (b > a) b--;
               _order!.insert(b, _order!.removeAt(a));
             }),
             children: [
-              for (final i in _order!)
+              for (final (n, i) in _order!.indexed)
                 Card(
                   key: ValueKey(i.id),
+                  color: _first == i.id ? const Color(0xFFFFE082) : Colors.white,
                   child: ListTile(
                     dense: true,
                     title: Text(i.name, style: const TextStyle(fontSize: 15)),
                     subtitle: Text(i.category),
-                    trailing: const Icon(Icons.drag_handle),
+                    onTap: () => _tap(i),
+                    trailing: ReorderableDragStartListener(
+                      index: n,
+                      child: const Padding(
+                          padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle, size: 28)),
+                    ),
                   ),
                 ),
             ],

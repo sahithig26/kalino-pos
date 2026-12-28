@@ -90,7 +90,6 @@ List<RLine> _header(Settings st, int cols) {
     }
   }
   if (st.phone.trim().isNotEmpty) out.add(RLine('Ph: ${st.phone}', center: true));
-  if (st.gstin.trim().isNotEmpty) out.add(RLine('GSTIN: ${st.gstin}', center: true));
   return out;
 }
 
@@ -105,10 +104,7 @@ List<RLine> receiptLines(Sale sale, Settings st) {
   } else {
     out.addAll(_header(st, cols));
   }
-  out.add(RLine(
-      sale.kind == VKind.sale && st.gstin.trim().isEmpty ? 'BILL' : sale.kind.title,
-      center: true,
-      bold: true));
+  out.add(RLine(sale.kind.title, center: true, bold: true));
   if (sale.cancelled) out.add(const RLine('*** CANCELLED ***', center: true, bold: true));
   out.add(dash);
 
@@ -119,7 +115,7 @@ List<RLine> receiptLines(Sale sale, Settings st) {
     if (sale.partyName.isNotEmpty) out.add(RLine(_pad('Supplier: ${sale.partyName}', cols)));
   } else {
     final typeText = sale.orderType == OrderType.dineIn && sale.table.trim().isNotEmpty
-        ? 'Dine-in  Table ${sale.table}'
+        ? 'Dine-in  ${tableText(sale.table)}'
         : sale.orderType.label;
     out.add(RLine(_lr(typeText, fmtTime(d), cols)));
     if (sale.partyName.isNotEmpty) out.add(RLine(_pad('Customer: ${sale.partyName}', cols)));
@@ -155,13 +151,8 @@ List<RLine> receiptLines(Sale sale, Settings st) {
   final itemCount = sale.lines.fold<int>(0, (s, l) => s + l.qty);
   out.add(RLine(_lr('Items: $itemCount   Total', _m(t.gross), cols)));
   if (t.discount > 0) out.add(RLine(_lr('Discount', '-${_m(t.discount)}', cols)));
-  if (t.tax > 0) {
-    final rates = sale.lines.map((l) => l.gst).where((g) => g > 0).toSet();
-    final half = rates.length == 1 ? ' @${_halfRate(rates.first)}%' : '';
-    out.add(RLine(_lr('Taxable value', _m(t.taxable), cols)));
-    out.add(RLine(_lr('CGST$half', _m(t.cgst), cols)));
-    out.add(RLine(_lr('SGST$half', _m(t.sgst), cols)));
-  }
+  // Only on very old bills where tax was added on top of the item prices.
+  if (t.tax > 0 && !sale.gstInclusive) out.add(RLine(_lr('Tax', _m(t.tax), cols)));
   if (t.roundOff != 0) out.add(RLine(_lr('Round off', _m(t.roundOff), cols)));
   out.add(RLine('=' * cols));
   out.add(RLine(_lr('GRAND TOTAL', 'Rs ${_m(t.total)}', cols), bold: true));
@@ -176,9 +167,6 @@ List<RLine> receiptLines(Sale sale, Settings st) {
         out.add(RLine(w));
       }
     }
-  }
-  if (sale.gstInclusive && t.tax > 0) {
-    out.add(const RLine('(Prices include GST)', center: true));
   }
   if (sale.note.trim().isNotEmpty) {
     for (final l in wrapText('Note: ${sale.note}', cols)) {
@@ -231,9 +219,6 @@ List<RLine> kotLines(Kot kot, Settings st) {
   }
   return out;
 }
-
-String _halfRate(int gst) =>
-    gst.isEven ? '${gst ~/ 2}' : (gst / 2).toStringAsFixed(1);
 
 /// Plain-text bill for WhatsApp sharing.
 String receiptText(Sale sale, Settings st) => receiptLines(sale, st)

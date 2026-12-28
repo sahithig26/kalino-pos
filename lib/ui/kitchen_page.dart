@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../util/format.dart';
+import '../util/sounds.dart';
 import 'shell.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -24,7 +25,7 @@ String slipStamp(DateTime d) =>
     '${two(d.day)}/${two(d.month)}/${d.year}, ${d.hour % 12 == 0 ? 12 : d.hour % 12}:${two(d.minute)} ${d.hour < 12 ? 'AM' : 'PM'}';
 
 /// Kitchen screen (KOT mode): white slips that update live,
-/// one per table, with DONE / Undo and a beep for new orders.
+/// one per table, with DONE / Undo and a 3 second bell for new orders.
 class KitchenPage extends StatefulWidget {
   /// true when opened from the bottom KOT tab (not the kitchen-only KOT mode).
   final bool tab;
@@ -35,7 +36,7 @@ class KitchenPage extends StatefulWidget {
 
 class _KitchenPageState extends State<KitchenPage> {
   int _tab = 0;
-  Set<String>? _seen;
+  final _seen = <String>{};
   AppStore? _store;
 
   @override
@@ -43,7 +44,7 @@ class _KitchenPageState extends State<KitchenPage> {
     super.didChangeDependencies();
     if (_store == null) {
       _store = StoreScope.read(context)..addListener(_check);
-      _seen = _pending(_store!).map((k) => k.id).toSet();
+      _seen.addAll(_pending(_store!).map((k) => k.id));
     }
   }
 
@@ -61,11 +62,10 @@ class _KitchenPageState extends State<KitchenPage> {
 
   void _check() {
     final ids = _pending(_store!).map((k) => k.id).toSet();
-    if (ids.difference(_seen ?? {}).isNotEmpty) {
-      SystemSound.play(SystemSoundType.alert);
-      HapticFeedback.heavyImpact();
-    }
-    _seen = ids;
+    if (ids.difference(_seen).isEmpty) return;
+    _seen.addAll(ids);
+    Sounds.kotBell(); // 3 seconds
+    HapticFeedback.heavyImpact();
   }
 
   @override
@@ -123,6 +123,7 @@ class _KitchenPageState extends State<KitchenPage> {
         ],
       ),
       body: Column(children: [
+        const SyncStrip(),
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
           child: EzoTabs(
@@ -229,8 +230,14 @@ class _SlipCard extends StatelessWidget {
                     style: r > 0 && !done ? item.copyWith(color: Colors.red.shade800) : item),
               ),
             if (rounds[r].note.isNotEmpty)
-              Text('Note: ${rounds[r].note}',
-                  style: const TextStyle(fontSize: 13, fontStyle: FontStyle.italic)),
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                color: const Color(0xFFFFF3CD),
+                child: Text('NOTE: ${rounds[r].note.toUpperCase()}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+              ),
           ],
           const SizedBox(height: 8),
           SizedBox(

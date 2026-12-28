@@ -54,7 +54,7 @@ class _KotsPageState extends State<KotsPage> {
             child: Row(children: [
               Text('${list.length} KOTs', style: const TextStyle(color: Colors.grey)),
               const Spacer(),
-              const Text('KOTs are made from Tables, or with quick bills if turned on in Settings',
+              const Text('Sent on HOLD, SAVE or Back',
                   style: TextStyle(fontSize: 11, color: Colors.grey)),
             ]),
           ),
@@ -72,7 +72,8 @@ class _KotsPageState extends State<KotsPage> {
                         leading: CircleAvatar(child: Text('${k.no}')),
                         title: Text(k.label),
                         subtitle: Text(
-                            '${fmtDateTime(k.dateTime)}  •  $count items: ${k.lines.map((l) => '${l.qty}x ${l.name}').join(', ')}',
+                            '${fmtDateTime(k.dateTime)}  •  $count items: ${k.lines.map((l) => '${l.qty}x ${l.name}').join(', ')}'
+                            '${k.note.isEmpty ? '' : '  •  Note: ${k.note}'}',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis),
                         trailing: store.isOwner

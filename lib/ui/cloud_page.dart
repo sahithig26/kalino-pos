@@ -14,8 +14,6 @@ class CloudPage extends StatefulWidget {
   State<CloudPage> createState() => _CloudPageState();
 }
 
-enum _Mode { signIn, owner, staff }
-
 class _CloudPageState extends State<CloudPage> {
   final _email = TextEditingController();
   final _pass = TextEditingController();
@@ -24,7 +22,9 @@ class _CloudPageState extends State<CloudPage> {
   late final _device = TextEditingController(text: StoreScope.read(context).deviceCode);
   bool _busy = false;
   bool _show = false;
-  _Mode _mode = _Mode.signIn;
+  bool _owner = true; // OWNER LOGIN / STAFF LOGIN
+  bool _first = false; // first time here: join with an invite code
+  bool _kitchen = false; // staff: use this phone as the kitchen (KOT) screen
 
   @override
   void dispose() {
@@ -61,50 +61,61 @@ class _CloudPageState extends State<CloudPage> {
             : ListenableBuilder(
                 listenable: cloud,
                 builder: (context, _) =>
-                    cloud.user == null ? _signIn(cloud) : _signedIn(cloud),
+                    widget.gate || cloud.user == null ? _signIn(cloud) : _signedIn(cloud),
               ),
       ),
     );
   }
 
+  Future<void> _submit(CloudSync cloud) async {
+    final store = StoreScope.read(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final email = _email.text.trim();
+    setState(() => _busy = true);
+    final setup = _owner && cloud.ownerExists == false;
+    final err = setup
+        ? await cloud.setupOwner(email, _pass.text)
+        : _first
+        ? await cloud.joinWithInvite(email, _pass.text, _code.text, _name.text)
+        : await cloud.signIn(email, _pass.text, owner: _owner);
+    // This screen may already be closed here: the app opens as soon as login works.
+    if (err == null && !_owner && _kitchen) await store.setFlag('kotMode', true);
+    messenger.showSnackBar(SnackBar(content: Text(err ?? 'Signed in. Loading data…')));
+    if (mounted) setState(() => _busy = false);
+  }
+
   Widget _signIn(CloudSync cloud) {
-    final title = switch (_mode) {
-      _Mode.signIn => 'Sign in with your email and password.',
-      _Mode.owner =>
-        'Create the OWNER account for your restaurant. Do this only once, on your own phone.',
-      _Mode.staff =>
-        'Joining as staff or co-owner? Ask the owner for an invite code (Staff List → Invite).',
-    };
+    // Only while the database has no owner; it disappears for good after that.
+    final setup = _owner && cloud.ownerExists == false;
+    final first = _first && !setup;
     return ListView(padding: const EdgeInsets.all(16), children: [
-      if (widget.gate)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
-          child: Text(
-              'Please log in to use the app.\n'
-              '• Owner: sign in with your owner email and password.\n'
-              '• Staff / co-owner: tap "Join" and enter the invite code from the owner '
-              '(first time only), then sign in next time.',
-              style: TextStyle(fontSize: 13)),
-        ),
-      if (cloud.status.startsWith('Your access') || cloud.status.startsWith('The owner'))
+      if (cloud.notice.isNotEmpty)
         Card(
           color: Colors.orange.shade50,
-          child: Padding(padding: const EdgeInsets.all(12), child: Text(cloud.status)),
+          child: Padding(padding: const EdgeInsets.all(12), child: Text(cloud.notice)),
         ),
-      SegmentedButton<_Mode>(
+      const SizedBox(height: 8),
+      SegmentedButton<bool>(
         segments: const [
-          ButtonSegment(value: _Mode.signIn, label: Text('Sign in')),
-          ButtonSegment(value: _Mode.owner, label: Text('New owner')),
-          ButtonSegment(value: _Mode.staff, label: Text('Join')),
+          ButtonSegment(value: true, icon: Icon(Icons.storefront), label: Text('OWNER LOGIN')),
+          ButtonSegment(value: false, icon: Icon(Icons.support_agent), label: Text('STAFF LOGIN')),
         ],
-        selected: {_mode},
+        selected: {_owner},
         showSelectedIcon: false,
-        onSelectionChanged: (s) => setState(() => _mode = s.first),
+        onSelectionChanged: _busy ? null : (s) => setState(() => _owner = s.first),
       ),
       const SizedBox(height: 16),
-      Text(title),
+      Text(setup
+          ? 'First-time setup: create the owner account. This can be done only once. '
+              'After this, everyone else needs an invite code from the owner.'
+          : first
+          ? 'Enter the invite code from the owner, then choose your email and a password. '
+              'You need the code only once.'
+          : _owner
+              ? 'Sign in with the owner email and password.'
+              : 'Sign in with your staff email and password.'),
       const SizedBox(height: 16),
-      if (_mode == _Mode.staff) ...[
+      if (first) ...[
         TextField(
           controller: _code,
           textCapitalization: TextCapitalization.characters,
@@ -137,31 +148,43 @@ class _CloudPageState extends State<CloudPage> {
           ),
         ),
       ),
+      if (!_owner)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _kitchen,
+          title: const Text('Kitchen phone (KOT mode)'),
+          subtitle: const Text('Shows only the KOT screen and rings a bell for each new KOT'),
+          onChanged: (v) => setState(() => _kitchen = v ?? false),
+        ),
       const SizedBox(height: 20),
       if (_busy)
         const Center(child: CircularProgressIndicator())
       else ...[
         FilledButton(
-          onPressed: () => switch (_mode) {
-            _Mode.signIn =>
-              _run(() => cloud.signIn(_email.text.trim(), _pass.text), 'Signed in'),
-            _Mode.owner => _run(
-                () => cloud.signUp(_email.text.trim(), _pass.text), 'Owner account created'),
-            _Mode.staff => _run(
-                () => cloud.joinWithInvite(
-                    _email.text.trim(), _pass.text, _code.text, _name.text),
-                'Joined. Data is downloading…'),
-          },
+          onPressed: () => _submit(cloud),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(switch (_mode) {
-              _Mode.signIn => 'Sign in',
-              _Mode.owner => 'Create owner account',
-              _Mode.staff => 'Join',
-            }),
+            child: Text(setup ? 'CREATE OWNER ACCOUNT' : first ? 'JOIN' : _owner ? 'OWNER LOGIN' : 'STAFF LOGIN'),
           ),
         ),
-        if (_mode == _Mode.signIn)
+        const SizedBox(height: 4),
+        if (cloud.ownerExists == null)
+          TextButton(
+            onPressed: () => _run(() async {
+              await cloud.checkOwnerSetup();
+              return cloud.ownerExists == null
+                  ? 'Could not reach the database. Check the internet and the Firebase rules.'
+                  : null;
+            }, 'Connected'),
+            child: const Text('Check connection again'),
+          ),
+        if (!setup)
+          TextButton(
+          onPressed: () => setState(() => _first = !_first),
+          child: Text(first ? 'I already joined. Sign in' : 'First time here? I have an invite code'),
+        ),
+        if (!first && !setup)
           TextButton(
             onPressed: () => _run(
                 () => cloud.resetPassword(_email.text.trim()), 'Password reset email sent'),
@@ -189,7 +212,7 @@ class _CloudPageState extends State<CloudPage> {
           child: ListTile(
             leading: const Icon(Icons.group),
             title: const Text('Staff & access'),
-            subtitle: const Text('Invite staff, set Manager / Staff, remove access'),
+            subtitle: const Text('Invite staff or co-owners, remove access'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const StaffPage())),
@@ -284,9 +307,9 @@ class StaffPage extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               role == 'staff'
-                  ? 'Staff (up to ${CloudSync.maxStaff}): bills, tables, KOT, star bills. '
+                  ? 'Staff: bills, tables, KOT, star bills. '
                       'No reports, editing, deleting or reprinting.'
-                  : 'Owner (up to ${CloudSync.maxOwners} including you): full access, can add staff.',
+                  : 'Owner: full access, can invite and remove staff and owners.',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ]),
@@ -312,15 +335,15 @@ class StaffPage extends StatelessWidget {
                     fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 4)),
             const SizedBox(height: 12),
             const Text(
-                'On the staff phone: install the app → Settings → Cloud sync → '
-                'Join as staff → enter this code, their email and a password.'),
+                'On the other phone: install the app → "First time here? I have an invite code" → '
+                'enter this code, their email and a password. The code works once.'),
           ]),
           actions: [
             TextButton(
               onPressed: () => openWhatsApp(
                   '',
                   'Join ${cloud.store.settings.bizName} on Kalino POS.\n'
-                      'Open the app → Settings → Cloud sync → Join as staff.\n'
+                      'Open the app → tap "First time here? I have an invite code".\n'
                       'Invite code: $code'),
               child: const Text('Send on WhatsApp'),
             ),
@@ -424,7 +447,7 @@ class StaffPage extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.all(12),
             child: Text(
-              'Tip: delete a code once the person has joined, so nobody else can use it.',
+              'A code is removed by itself once the person has joined with it.',
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),

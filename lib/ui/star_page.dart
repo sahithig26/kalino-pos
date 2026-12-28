@@ -102,7 +102,7 @@ class _StarPageState extends State<StarPage> {
                 icon: const Icon(Icons.delete_outline, color: Colors.red),
                 onPressed: () async {
                   if (await confirm(context, 'Delete bill #${v.no}?',
-                      'Removed from sales. Restore from the recycle bin within 30 days.',
+                      'The bill and all its KOTs are removed. Restore from the recycle bin within 30 days.',
                       yes: 'Delete')) {
                     await store.deleteVoucher(v);
                   }

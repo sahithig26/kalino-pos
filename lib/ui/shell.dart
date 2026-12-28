@@ -126,7 +126,23 @@ class _ShellState extends State<Shell> {
         if (c.available && !c.authReady) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        if (c.available && c.user == null) return const CloudPage(gate: true);
+        if (c.available && (c.user == null || c.signingIn)) return const CloudPage(gate: true);
+        if (c.available && !c.connected) {
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 20),
+                  Text(c.status, textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  TextButton(onPressed: () => c.signOut(force: true), child: const Text('Sign out')),
+                ]),
+              ),
+            ),
+          );
+        }
         return _shell(context);
       },
     );
