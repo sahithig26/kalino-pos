@@ -1,7 +1,7 @@
 name: kalino_pos
 description: Restaurant billing app (Android, tablet, web).
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: '>=3.7.0 <4.0.0'
@@ -25,6 +25,8 @@ dependencies:
   share_plus: '>=11.0.0 <14.0.0'
   file_picker: ^13.0.0
   web: ^1.1.0
+  # Item tap sound and KOT bell
+  audioplayers: ^6.5.0
   # Cloud sync + login (Firebase, free Spark plan)
   firebase_core: ^5.0.0
   firebase_auth: ^7.0.0
@@ -37,3 +39,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/tap.wav
+    - assets/kot_bell.wav
