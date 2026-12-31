@@ -34,8 +34,9 @@ class _Entry {
   final ReportBuilder? build; // null = opens Business Report
   final bool usesPeriod;
   final bool needsFullSync;
+  final Range range; // period shown first
   const _Entry(this.no, this.title, this.icon, this.color, this.build,
-      {this.usesPeriod = true, this.needsFullSync = false});
+      {this.usesPeriod = true, this.needsFullSync = false, this.range = Range.today});
 }
 
 /// EZO "Reports" home: numbered report list in sections.
@@ -60,6 +61,12 @@ class ReportsPage extends StatelessWidget {
       const _Entry('2.4', 'Staff Wise Sale Report', Icons.badge_outlined, _purple, _staff),
       const _Entry('2.5', 'Sale Wise Profit And Loss', Icons.trending_up, _green, _saleProfit),
       const _Entry('2.6', 'Purchase Report', Icons.shopping_bag_outlined, _cyan, _purchase),
+      const _Entry('2.7', 'Zomato Daily Sale', Icons.delivery_dining, _red, zomatoDaily),
+      const _Entry('2.8', 'Zomato Monthly Sale', Icons.calendar_month, _red, zomatoMonthly,
+          range: Range.month),
+      const _Entry('2.9', 'Swiggy Daily Sale', Icons.delivery_dining, _orange, swiggyDaily),
+      const _Entry('2.10', 'Swiggy Monthly Sale', Icons.calendar_month, _orange, swiggyMonthly,
+          range: Range.month),
     ],
     'PARTY REPORTS': [
       const _Entry('3.2', 'Party Receivable Payable', Icons.account_balance_wallet_outlined, _orange,
@@ -118,6 +125,7 @@ class ReportsPage extends StatelessWidget {
                     : SimpleReportPage(
                         title: e.title,
                         builder: e.build!,
+                        range: e.range,
                         usesPeriod: e.usesPeriod,
                         needsFullSync: e.needsFullSync))),
             child: Padding(
@@ -145,22 +153,52 @@ class ReportsPage extends StatelessWidget {
   static bool isItemSale(ReportBuilder b) => b == _itemSale || b == itemSaleReport;
   static ReportTable discountReport(AppStore s, DateSpan sp) => _discount(s, sp);
 
-  /// Swiggy / Zomato bills (not part of counter cash).
-  static ReportTable onlineSaleReport(AppStore s, DateSpan sp) {
-    final l = _sales(s, sp).where((v) => s.isOnlineOrder(v.partyId)).toList();
+  /// Zomato by the party's name; every other online app counts under Swiggy.
+  static bool isZomatoSale(AppStore s, Sale v) =>
+      isZomatoName(s.partyById(v.partyId)?.name ?? v.partyName);
+
+  static List<Sale> _appSales(AppStore s, DateSpan sp, bool zomato) => _sales(s, sp)
+      .where((v) => s.isOnlineOrder(v.partyId) && isZomatoSale(s, v) == zomato)
+      .toList();
+
+  static ReportTable zomatoDaily(AppStore s, DateSpan sp) => _appOrders(s, sp, true);
+  static ReportTable swiggyDaily(AppStore s, DateSpan sp) => _appOrders(s, sp, false);
+  static ReportTable zomatoMonthly(AppStore s, DateSpan sp) => _appDays(s, sp, true);
+  static ReportTable swiggyMonthly(AppStore s, DateSpan sp) => _appDays(s, sp, false);
+
+  /// Every order (not part of counter cash).
+  static ReportTable _appOrders(AppStore s, DateSpan sp, bool zomato) {
+    final l = _appSales(s, sp, zomato);
     return ReportTable(
-      ['No', 'Date', 'App', 'Items', 'Amount'],
+      ['No', 'Date', 'Items', 'Amount'],
       [
         for (final v in l)
           [
             voucherNo(v, s.settings),
             _dt(v.dateTime),
-            v.partyName,
             v.lines.map((x) => '${x.name} x ${x.qty}').join(', '),
             _m(v.totals.total)
           ]
       ],
-      total: ['Total (${l.length})', '', '', '', _m(l.fold(0, (a, v) => a + v.totals.total))],
+      total: ['Total (${l.length})', '', '', _m(l.fold(0, (a, v) => a + v.totals.total))],
+    );
+  }
+
+  /// One row per day: number of orders and amount.
+  static ReportTable _appDays(AppStore s, DateSpan sp, bool zomato) {
+    final l = _appSales(s, sp, zomato);
+    final days = <String, List<int>>{}; // date -> [orders, amount]
+    for (final v in l) {
+      final d = days.putIfAbsent(fmtDate(v.dateTime), () => [0, 0]);
+      d[0]++;
+      d[1] += v.totals.total;
+    }
+    return ReportTable(
+      ['Date', 'Orders', 'Amount'],
+      [
+        for (final e in days.entries) [e.key, '${e.value[0]}', _m(e.value[1])]
+      ],
+      total: ['Total', '${l.length}', _m(l.fold(0, (a, v) => a + v.totals.total))],
     );
   }
 
@@ -400,18 +438,20 @@ class SimpleReportPage extends StatefulWidget {
   final ReportBuilder builder;
   final bool usesPeriod;
   final bool needsFullSync; // Strict sync: wait until every device has synced
+  final Range range; // period shown first
   const SimpleReportPage(
       {super.key,
       required this.title,
       required this.builder,
       this.usesPeriod = true,
-      this.needsFullSync = false});
+      this.needsFullSync = false,
+      this.range = Range.today});
   @override
   State<SimpleReportPage> createState() => _SimpleReportPageState();
 }
 
 class _SimpleReportPageState extends State<SimpleReportPage> {
-  Range _range = Range.today;
+  late Range _range = widget.range;
   DateTimeRange? _custom;
   bool _showAnyway = false;
   Stream<List<DeviceInfo>>? _devices;

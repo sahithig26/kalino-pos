@@ -761,6 +761,11 @@ List<Kot> kotsOfBill(
       .toList();
 }
 
+/// Food delivery apps, known by the party name.
+bool isZomatoName(String name) => name.toLowerCase().contains('zomato');
+bool isDeliveryAppName(String name) =>
+    isZomatoName(name) || name.toLowerCase().contains('swiggy');
+
 /// "3" -> "Table 3"; names such as "TABLE 1-B" stay as they are.
 String tableText(String t) => int.tryParse(t.trim()) != null ? 'Table ${t.trim()}' : t.trim();
 

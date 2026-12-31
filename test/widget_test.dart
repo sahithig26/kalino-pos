@@ -185,4 +185,12 @@ void main() {
     expect(tableText('3'), 'Table 3');
     expect(tableText('TABLE 1-B'), 'TABLE 1-B');
   });
+
+  test('Zomato and Swiggy are told apart by name', () {
+    expect(isZomatoName('ZOMATO'), true);
+    expect(isZomatoName('Swiggy'), false);
+    expect(isDeliveryAppName('Swiggy'), true);
+    expect(isDeliveryAppName('Zomato Kalino'), true);
+    expect(isDeliveryAppName('Table 1'), false);
+  });
 }

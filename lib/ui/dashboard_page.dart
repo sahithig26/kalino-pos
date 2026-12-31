@@ -50,15 +50,13 @@ class _DashboardPageState extends State<DashboardPage> {
     final kotTotal = todayKots.fold<int>(
         0, (a, k) => a + k.lines.fold<int>(0, (b, l) => b + l.amount));
     bool isOnline(Sale v) => v.partyId != null && store.partyById(v.partyId)?.online == true;
-    final todayOnline =
-        todaySales.where(isOnline).fold<int>(0, (a, v) => a + v.totals.total);
+    final todayOnlineSales = todaySales.where(isOnline).toList();
+    final todayOnline = todayOnlineSales.fold<int>(0, (a, v) => a + v.totals.total);
     final monthStart = DateTime(DateTime.now().year, DateTime.now().month);
     final monthOnlineSales = store.vouchers
         .where((v) =>
             v.kind == VKind.sale && v.counts && !v.dateTime.isBefore(monthStart) && isOnline(v))
         .toList();
-    final monthOnline = monthOnlineSales.fold<int>(0, (a, v) => a + v.totals.total);
-    final monthOnlineCount = monthOnlineSales.length;
     final todayDiscount = todaySales.fold<int>(0, (a, v) => a + v.totals.discount);
     final discountBills = todaySales.where((v) => v.totals.discount > 0).length;
     final itemQty = todaySales.fold<int>(0, (a, v) => a + v.lines.fold<int>(0, (b, l) => b + l.qty));
@@ -121,24 +119,10 @@ class _DashboardPageState extends State<DashboardPage> {
                   width: 190,
                   onTap: () => currentDest.value = Dest.sales,
                 ),
-                _TopCard(
-                  title: 'Swiggy Sale Today',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(todayOnline)}',
-                  sub: '${todaySales.where(isOnline).length} orders · not in counter',
-                  border: const Color(0xFFFF7A00),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const SimpleReportPage(
-                          title: 'Swiggy / Online Sale', builder: ReportsPage.onlineSaleReport))),
-                ),
-                _TopCard(
-                  title: 'Swiggy This Month',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(monthOnline)}',
-                  sub: '$monthOnlineCount orders this month',
-                  border: const Color(0xFFFF7A00),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const SimpleReportPage(
-                          title: 'Swiggy / Online Sale', builder: ReportsPage.onlineSaleReport))),
-                ),
+                for (final zomato in const [false, true]) ...[
+                  _appCard(zomato, todayOnlineSales, month: false),
+                  _appCard(zomato, monthOnlineSales, month: true),
+                ],
                 _TopCard(
                   title: 'KOT List Sale',
                   value: _hide ? '₹ ****' : '₹ ${_amt(kotTotal)}',
@@ -276,6 +260,27 @@ class _DashboardPageState extends State<DashboardPage> {
           ]),
         ),
       ]),
+    );
+  }
+
+  /// Swiggy / Zomato card: today's or this month's orders. Tap for the full list.
+  Widget _appCard(bool zomato, List<Sale> online, {required bool month}) {
+    final app = zomato ? 'Zomato' : 'Swiggy';
+    final l = online.where((v) => ReportsPage.isZomatoSale(StoreScope.of(context), v) == zomato);
+    final total = l.fold<int>(0, (a, v) => a + v.totals.total);
+    return _TopCard(
+      title: month ? '$app This Month' : '$app Sale Today',
+      value: _hide ? '₹ ****' : '₹ ${_amt(total)}',
+      sub: month ? '${l.length} orders this month' : '${l.length} orders · not in counter',
+      border: zomato ? const Color(0xFFE23744) : const Color(0xFFFF7A00),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => SimpleReportPage(
+                title: month ? '$app Monthly Sale' : '$app Daily Sale',
+                builder: month
+                    ? (zomato ? ReportsPage.zomatoMonthly : ReportsPage.swiggyMonthly)
+                    : (zomato ? ReportsPage.zomatoDaily : ReportsPage.swiggyDaily),
+                range: month ? Range.month : Range.today,
+              ))),
     );
   }
 

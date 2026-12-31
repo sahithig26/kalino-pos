@@ -55,7 +55,8 @@ class _PartyFormPageState extends State<PartyFormPage> {
       address: _address.text.trim(),
       category: _table ? 'Tables' : _category,
       favourite: _fav || _table,
-      online: _online && _type == PartyType.customer,
+      // Swiggy and Zomato always count as online apps, even if the box was not ticked.
+      online: (_online || isDeliveryAppName(_name.text)) && _type == PartyType.customer,
     );
     await store.saveParty(p);
     if (mounted) Navigator.of(context).pop(p);
