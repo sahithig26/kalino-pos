@@ -219,4 +219,13 @@ void main() {
     expect(back.partyId, 'p');
     expect(TableOrder.fromMap({'id': 'x', 'table': 'p'}).part, false);
   });
+
+  test('the bin remembers who deleted', () {
+    final e = BinEntry(
+        id: 'a', col: 'sales', label: 'Sale #1', deletedAt: 0, who: 'Ravi (r@x.in)', data: const {});
+    expect(BinEntry.fromMap(e.toMap()).who, 'Ravi (r@x.in)');
+    expect(BinEntry.fromMap({'id': 'b'}).who, '');
+    expect(loginLabel('Ravi', 'r@x.in'), 'Ravi (r@x.in)');
+    expect(loginLabel('r@x.in', 'r@x.in'), 'r@x.in');
+  });
 }

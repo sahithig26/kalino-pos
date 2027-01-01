@@ -649,7 +649,8 @@ class BinEntry {
   final String col; // items / parties / payments / expenses
   final String label; // what to show in the list
   final int deletedAt;
-  final String by;
+  final String by; // phone or web, and the device code if set
+  final String who; // login that deleted it; empty on older entries
   final Map<String, Object?> data;
 
   BinEntry({
@@ -658,6 +659,7 @@ class BinEntry {
     required this.label,
     required this.deletedAt,
     this.by = '',
+    this.who = '',
     required this.data,
   });
 
@@ -669,6 +671,7 @@ class BinEntry {
         'label': label,
         'deletedAt': deletedAt,
         'by': by,
+        'who': who,
         'data': data,
       };
 
@@ -678,6 +681,7 @@ class BinEntry {
         label: _s(m['label']),
         deletedAt: _i(m['deletedAt']),
         by: _s(m['by']),
+        who: _s(m['who']),
         data: Map<String, Object?>.from((m['data'] as Map?) ?? const {}),
       );
 }
@@ -790,6 +794,12 @@ List<String> moveOnto(List<String> ids, String dragged, String target) {
   return [...ids]
     ..remove(dragged)
     ..insert(to, dragged);
+}
+
+/// "Ravi (ravi@gmail.com)", or just the email when there is no name.
+String loginLabel(String name, String email) {
+  final n = name.trim();
+  return n.isEmpty || n == email ? email : '$n ($email)';
 }
 
 /// Food delivery apps, known by the party name.

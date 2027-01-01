@@ -8,6 +8,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../data/models.dart' show loginLabel;
 import '../data/store.dart';
 import 'firebase_options.dart';
 
@@ -345,6 +346,12 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver implements Cl
     final biz = bizId;
     final mergeKey = 'synced2_$bizId';
     try {
+      final email = user?.email ?? '';
+      if (bizId == user?.uid) {
+        await store.setWho(loginLabel('Main owner', email));
+      } else if (!store.who.contains(email)) {
+        await store.setWho(email); // the name follows from the staff list below
+      }
       await _flushOutbox();
       // First sign-in on this device: merge local data with the cloud.
       // Phones from older versions do it once more, because changes made while
@@ -432,6 +439,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver implements Cl
           } else {
             final r = (m.data()?['role'] as String?) ?? 'staff';
             if (r != store.role) store.setRole(r);
+            store.setWho(loginLabel('${m.data()?['name'] ?? ''}', user?.email ?? ''));
           }
         }, onError: _listenFailed));
       }

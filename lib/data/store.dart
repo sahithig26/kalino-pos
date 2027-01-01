@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:sembast/sembast.dart';
 
@@ -46,6 +47,13 @@ class AppStore extends ChangeNotifier {
   String deviceCode = '';
   String deviceId = '';
   CloudHook? cloud;
+
+  /// The person signed in on this phone, recorded with everything they delete.
+  String get who => '${_flags['who'] ?? ''}';
+
+  Future<void> setWho(String label) async {
+    if (label != who) await setFlag('who', label);
+  }
 
   String get deviceLabel => deviceCode.isEmpty ? 'another device' : 'device $deviceCode';
 
@@ -449,7 +457,8 @@ class AppStore extends ChangeNotifier {
       col: col,
       label: label,
       deletedAt: DateTime.now().millisecondsSinceEpoch,
-      by: deviceLabel,
+      by: '${kIsWeb ? 'Web app' : 'Phone app'}${deviceCode.isEmpty ? '' : ', device $deviceCode'}',
+      who: who,
       data: data,
     );
     bin.removeWhere((x) => x.id == id);
@@ -1128,7 +1137,7 @@ class AppStore extends ChangeNotifier {
       ..paper = keepPrinter.paper;
     settings = fresh;
     await _metaStore.record('settings').put(_db, fresh.toMap());
-    _flags.removeWhere((k, _) => k.startsWith('synced') || k == 'biz' || k == 'bizUid' || k == 'outbox');
+    _flags.removeWhere((k, _) => k.startsWith('synced') || k == 'biz' || k == 'bizUid' || k == 'who' || k == 'outbox');
     _flags['role'] = 'owner';
     role = 'owner';
     await _metaStore.record('flags').put(_db, Map<String, Object?>.from(_flags));

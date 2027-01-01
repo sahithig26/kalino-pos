@@ -25,7 +25,7 @@ String slipStamp(DateTime d) =>
     '${two(d.day)}/${two(d.month)}/${d.year}, ${d.hour % 12 == 0 ? 12 : d.hour % 12}:${two(d.minute)} ${d.hour < 12 ? 'AM' : 'PM'}';
 
 /// Kitchen screen (KOT mode): white slips that update live,
-/// one per table, with DONE / Undo and a 3 second bell for new orders.
+/// one per table, with DONE / Undo and an alarm for new orders.
 class KitchenPage extends StatefulWidget {
   /// true when opened from the bottom KOT tab (not the kitchen-only KOT mode).
   final bool tab;
@@ -64,7 +64,7 @@ class _KitchenPageState extends State<KitchenPage> {
     final ids = _pending(_store!).map((k) => k.id).toSet();
     if (ids.difference(_seen).isEmpty) return;
     _seen.addAll(ids);
-    Sounds.kotBell(); // 3 seconds
+    Sounds.kotBell();
     HapticFeedback.heavyImpact();
   }
 

@@ -19,7 +19,7 @@ class BinPage extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.all(12),
             child: Text(
-              'Deleted items, parties, payments and expenses stay here for 30 days. '
+              'Deleted bills, KOTs, items, parties, payments and expenses stay here for 30 days. '
               'Tap Restore to bring one back on every device. '
               'Cancelled bills stay in the Sale List; open one and tap "Undo cancel".',
               style: TextStyle(color: Colors.grey),
@@ -38,8 +38,10 @@ class BinPage extends StatelessWidget {
                         leading: const Icon(Icons.delete_outline),
                         title: Text(e.label),
                         subtitle: Text(
-                            'Deleted ${fmtDateTime(e.dateTime)}${e.by.isEmpty ? '' : ' on ${e.by}'}  •  '
-                            '${daysLeft < 0 ? 0 : daysLeft} days left'),
+                            'Deleted by ${e.who.isEmpty ? 'an owner (name not recorded)' : e.who}\n'
+                            '${fmtDateTime(e.dateTime)}'
+                            '${e.who.isEmpty || e.by.isEmpty ? '' : '  •  ${e.by}'}'
+                            '  •  ${daysLeft < 0 ? 0 : daysLeft} days left'),
                         trailing: store.canManage
                             ? TextButton(
                                 onPressed: () async {

@@ -266,7 +266,7 @@ class _SettingsPageState extends State<SettingsPage> {
             title: const Text('KOT mode on this phone'),
             subtitle: const Text(
                 'Turns this phone into the kitchen screen: new KOTs from other phones appear as '
-                'slips and a bell rings for 3 seconds. Tap DONE when food is ready. Works for owner and staff.'),
+                'slips and a sound plays for each one. Tap DONE when food is ready. Works for owner and staff.'),
             value: store.flag('kotMode') == true,
             onChanged: (v) => store.setFlag('kotMode', v),
           ),
