@@ -29,7 +29,9 @@ class _PartiesPageState extends State<PartiesPage> {
     final store = StoreScope.of(context);
     final cats = store.partyCategories;
     final q = _q.toLowerCase();
-    final list = store.parties.where((p) {
+    // Same order as Select Party.
+    final ordered = store.orderedParties(store.parties);
+    final list = ordered.where((p) {
       final f = switch (_filter) {
         'All' => true,
         'Customers' => p.type == PartyType.customer,
@@ -41,6 +43,7 @@ class _PartiesPageState extends State<PartiesPage> {
       };
       return f && (q.isEmpty || p.name.toLowerCase().contains(q) || p.phone.contains(q));
     }).toList();
+    final byId = {for (final p in list) p.id: p};
 
     return AppPage(
       title: _tab == 0 ? 'Party List' : 'Party Categories List',
@@ -54,66 +57,47 @@ class _PartiesPageState extends State<PartiesPage> {
         ),
       ],
       body: Stack(children: [
-        ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 110), children: [
-          EzoTabs(
-            labels: ['PARTIES (${store.parties.length})', 'CATEGORIES${_tab == 1 ? ' (${cats.length})' : ''}'],
-            index: _tab,
-            onChanged: (i) => setState(() => _tab = i),
-          ),
-          const SizedBox(height: 12),
-          if (_tab == 0) ...[
-            if (_searching)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: TextField(
-                  autofocus: true,
-                  decoration: ezoField('Search name or phone', suffix: const Icon(Icons.search)),
-                  onChanged: (v) => setState(() => _q = v),
-                ),
-              ),
-            _FilterBox(
-              value: _filter,
-              options: ['All', 'Customers', 'Suppliers', 'Favourites', 'To receive', 'To pay', ...cats],
-              onChanged: (v) => setState(() => _filter = v),
+        DragList(
+          key: ValueKey(_tab),
+          ids: _tab == 0 ? [for (final p in list) p.id] : cats,
+          enabled: store.isOwner && _tab == 0,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 110),
+          onOrder: (ids) {
+            store.setPartyOrder(mergeOrder([for (final p in ordered) p.id], ids));
+            setState(() {});
+          },
+          header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            EzoTabs(
+              labels: ['PARTIES (${store.parties.length})', 'CATEGORIES${_tab == 1 ? ' (${cats.length})' : ''}'],
+              index: _tab,
+              onChanged: (i) => setState(() => _tab = i),
             ),
-            const SizedBox(height: 14),
-            if (list.isEmpty)
-              const EmptyState(Icons.people_outline, 'No parties'),
-            for (final p in list) PartyCard(party: p),
-          ] else
-            ...[
-              for (final c in cats)
-                CategoryRow(
-                  name: c,
-                  count: store.parties.where((p) => p.category == c).length,
-                  onEdit: () async {
-                    final n = await askText(context, 'Rename category', c);
-                    if (n == null || n.trim().isEmpty) return;
-                    for (final p in store.parties.where((p) => p.category == c).toList()) {
-                      p.category = n.trim();
-                      await store.saveParty(p);
-                    }
-                    final s = store.settings.copy()
-                      ..partyCats = [for (final x in store.settings.partyCats) x == c ? n.trim() : x];
-                    await store.saveSettings(s);
-                  },
-                  onDelete: store.isOwner
-                      ? () async {
-                          if (!await confirm(context, 'Delete category?',
-                              'Parties in "$c" will have no category.', yes: 'Delete')) return;
-                          for (final p in store.parties.where((p) => p.category == c).toList()) {
-                            p.category = '';
-                            await store.saveParty(p);
-                          }
-                          final s = store.settings.copy()
-                            ..partyCats = store.settings.partyCats.where((x) => x != c).toList();
-                          await store.saveSettings(s);
-                        }
-                      : null,
+            const SizedBox(height: 12),
+            if (_tab == 0) ...[
+              if (_searching)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    autofocus: true,
+                    decoration: ezoField('Search name or phone', suffix: const Icon(Icons.search)),
+                    onChanged: (v) => setState(() => _q = v),
+                  ),
                 ),
-              if (cats.isEmpty) const EmptyState(Icons.folder_outlined, 'No party categories yet'),
-            ],
-        ]),
+              _FilterBox(
+                value: _filter,
+                options: ['All', 'Customers', 'Suppliers', 'Favourites', 'To receive', 'To pay', ...cats],
+                onChanged: (v) => setState(() => _filter = v),
+              ),
+              const SizedBox(height: 14),
+              if (list.isEmpty)
+                const EmptyState(Icons.people_outline, 'No parties'),
+              if (store.isOwner && list.length > 1) const DragHint(),
+              const SizedBox(height: 4),
+            ] else if (cats.isEmpty)
+              const EmptyState(Icons.folder_outlined, 'No party categories yet'),
+          ]),
+          builder: (id) => _tab == 0 ? PartyCard(party: byId[id]!) : _category(store, id),
+        ),
         if (store.isOwner)
         Positioned(
           right: 16,
@@ -130,6 +114,35 @@ class _PartiesPageState extends State<PartiesPage> {
       ]),
     );
   }
+
+  Widget _category(AppStore store, String c) => CategoryRow(
+        name: c,
+        count: store.parties.where((p) => p.category == c).length,
+        onEdit: () async {
+          final n = await askText(context, 'Rename category', c);
+          if (n == null || n.trim().isEmpty) return;
+          for (final p in store.parties.where((p) => p.category == c).toList()) {
+            p.category = n.trim();
+            await store.saveParty(p);
+          }
+          final s = store.settings.copy()
+            ..partyCats = [for (final x in store.settings.partyCats) x == c ? n.trim() : x];
+          await store.saveSettings(s);
+        },
+        onDelete: store.isOwner
+            ? () async {
+                if (!await confirm(context, 'Delete category?',
+                    'Parties in "$c" will have no category.', yes: 'Delete')) return;
+                for (final p in store.parties.where((p) => p.category == c).toList()) {
+                  p.category = '';
+                  await store.saveParty(p);
+                }
+                final s = store.settings.copy()
+                  ..partyCats = store.settings.partyCats.where((x) => x != c).toList();
+                await store.saveSettings(s);
+              }
+            : null,
+      );
 }
 
 class _FilterBox extends StatelessWidget {

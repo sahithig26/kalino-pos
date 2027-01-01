@@ -9,7 +9,6 @@ import '../util/sounds.dart';
 import 'items_page.dart' show ItemFormPage, ItemThumb;
 import 'parties_page.dart' show askText;
 import 'party_form.dart';
-import 'select_party_page.dart' show splitTableFlow;
 import 'shell.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -217,6 +216,7 @@ class _BillingPageState extends State<BillingPage> {
   late final VKind kind;
   AppStore? _store;
   bool _saving = false;
+  bool _payTyping = false; // a box in the payment bar is being typed in
   bool _finished = false; // held, saved or split: Back has nothing left to send
   final _upiCtl = TextEditingController();
   final _cashCtl = TextEditingController();
@@ -368,7 +368,19 @@ class _BillingPageState extends State<BillingPage> {
       _toolbar(context),
       Expanded(child: _menu(context)),
     ]);
-    final bottom = _bottom(context);
+    // Typing in Disc / P.P / Cash / Given: lift the payment bar above the keyboard.
+    // While searching items it stays down, so the results keep the space.
+    final bottom = Padding(
+      padding: EdgeInsets.only(bottom: _payTyping ? MediaQuery.viewInsetsOf(context).bottom : 0),
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (on) {
+          if (mounted && on != _payTyping) setState(() => _payTyping = on);
+        },
+        child: _bottom(context),
+      ),
+    );
     if (mode == BillMode.quick) {
       return AppPage(title: _title, actions: actions, body: body, bottom: bottom, syncStrip: false);
     }
@@ -492,22 +504,32 @@ class _BillingPageState extends State<BillingPage> {
                   const SizedBox(height: 4),
                   const Text('Tap one or more. They are shown on the next KOT for this table.',
                       style: TextStyle(fontSize: 13, color: Colors.black54)),
+                  if (store.isOwner) const DragHint(),
                   const SizedBox(height: 12),
                   Wrap(spacing: 8, runSpacing: 4, children: [
                     for (final n in all)
-                      FilterChip(
-                        label: Text(n, style: const TextStyle(fontSize: 16)),
-                        selected: picked.contains(n),
-                        onSelected: (on) => set(() {
-                          picked.remove(n);
-                          if (on) picked.add(n);
-                        }),
-                        onDeleted: store.isOwner && store.settings.kotNotes.contains(n)
-                            ? () async {
-                                await store.removeKotNote(n);
-                                if (sheet.mounted) set(() => picked.remove(n));
-                              }
-                            : null,
+                      HoldDrag(
+                        id: n,
+                        group: 'notes',
+                        enabled: store.isOwner,
+                        onDrop: (dragged) {
+                          store.setNoteOrder(moveOnto(store.kotNotes, dragged, n));
+                          set(() {});
+                        },
+                        child: FilterChip(
+                          label: Text(n, style: const TextStyle(fontSize: 16)),
+                          selected: picked.contains(n),
+                          onSelected: (on) => set(() {
+                            picked.remove(n);
+                            if (on) picked.add(n);
+                          }),
+                          onDeleted: store.isOwner && store.settings.kotNotes.contains(n)
+                              ? () async {
+                                  await store.removeKotNote(n);
+                                  if (sheet.mounted) set(() => picked.remove(n));
+                                }
+                              : null,
+                        ),
                       ),
                     ActionChip(
                       avatar: const Icon(Icons.add, size: 20),
@@ -542,43 +564,25 @@ class _BillingPageState extends State<BillingPage> {
     draft.touch();
   }
 
-  /// SPLIT: move some items to another table, or to a new part of this table.
+  /// SPLIT: makes a new empty part of this table ("TABLE 1-B") for another order
+  /// and returns to the tables list. This order stays as it is.
   Future<void> _split() async {
     final store = StoreScope.read(context);
+    if (_finished) return;
     if (draft.lines.isEmpty) {
-      toast(context, 'Add items first, then split the table');
+      toast(context, 'This table is free. Add items to it directly.');
       return;
     }
-    if (await strictSyncBlocks(context)) return;
+    final p = await store.addTablePart(widget.table!);
     if (!mounted) return;
-    final t = widget.table!..note = draft.kotNote;
-    if (!await splitTableFlow(context, store, t)) return;
-    _finished = true;
-    if (mounted) Navigator.of(context).pop();
+    toast(context, '${store.orderLabel(p.table)} is ready for a new order');
+    // Going back sends any new items of this table to the kitchen, as usual.
+    Navigator.of(context).pop();
   }
 
-  /// Best sellers: most sold items in the last 30 days (or favourites).
-  List<Item> _bestSellers(AppStore store, List<Item> items) {
-    final since = DateTime.now().subtract(const Duration(days: 30));
-    final qty = <String, int>{};
-    for (final v in store.vouchers) {
-      if (v.kind != VKind.sale || !v.counts || v.dateTime.isBefore(since)) continue;
-      for (final l in v.lines) {
-        qty[l.itemId] = (qty[l.itemId] ?? 0) + l.qty;
-      }
-    }
-    final byId = {for (final i in items) i.id: i};
-    final top = (qty.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
-        .map((e) => byId[e.key])
-        .whereType<Item>()
-        .take(12)
-        .toList();
-    for (final i in items.where((i) => i.favourite)) {
-      if (top.length >= 12) break;
-      if (!top.contains(i)) top.add(i);
-    }
-    return top;
-  }
+  /// Best sellers: only the starred items, all of them, in your own order.
+  List<Item> _bestSellers(AppStore store, List<Item> items) =>
+      store.orderedItems(items.where((i) => i.favourite));
 
   Widget _menu(BuildContext context) {
     final store = StoreScope.of(context);
@@ -608,6 +612,8 @@ class _BillingPageState extends State<BillingPage> {
       _current = sections.keys.isEmpty ? '' : sections.keys.first;
     }
 
+    final owner = store.isOwner;
+
     return LayoutBuilder(builder: (context, c) {
       final leftW = c.maxWidth < 500 ? c.maxWidth * .26 : 170.0;
       final gridW = c.maxWidth - leftW - 16;
@@ -619,43 +625,53 @@ class _BillingPageState extends State<BillingPage> {
         listenable: draft,
         builder: (context, _) {
           int selIn(List<Item> l) => l.fold(0, (a, i) => a + draft.qtyOf(i.id));
+          Widget catTile(String key) {
+            final n = selIn(sections[key]!);
+            final cur = key == _current;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: n > 0
+                    ? _lightGreen
+                    : cur
+                        ? _amber
+                        : Colors.white,
+                child: InkWell(
+                  onTap: () {
+                    setState(() => _current = key);
+                    final ctx = _sectionKeys[key]?.currentContext;
+                    if (ctx != null) {
+                      Scrollable.ensureVisible(ctx,
+                          duration: const Duration(milliseconds: 250));
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                    child: Text(
+                        '${key == _best ? 'Best Seller Items' : key} ($n)',
+                        style: const TextStyle(fontSize: 15)),
+                  ),
+                ),
+              ),
+            );
+          }
+
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Container(
               width: leftW,
               color: const Color(0xFFE6E4F2),
-              child: ListView(padding: const EdgeInsets.fromLTRB(6, 6, 6, 20), children: [
-                for (final e in sections.entries)
-                  Builder(builder: (context) {
-                    final n = selIn(e.value);
-                    final cur = e.key == _current;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Material(
-                        color: n > 0
-                            ? _lightGreen
-                            : cur
-                                ? _amber
-                                : Colors.white,
-                        child: InkWell(
-                          onTap: () {
-                            setState(() => _current = e.key);
-                            final ctx = _sectionKeys[e.key]?.currentContext;
-                            if (ctx != null) {
-                              Scrollable.ensureVisible(ctx,
-                                  duration: const Duration(milliseconds: 250));
-                            }
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                            child: Text(
-                                '${e.key == _best ? 'Best Seller Items' : e.key} ($n)',
-                                style: const TextStyle(fontSize: 15)),
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-              ]),
+              child: DragList(
+                // Best Seller stays first; the owner holds and drags the others.
+                header: sections.containsKey(_best) ? catTile(_best) : null,
+                ids: [for (final k in sections.keys) if (k != _best) k],
+                enabled: owner && q.isEmpty,
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 20),
+                onOrder: (ids) {
+                  store.setCatOrder(mergeOrder(store.categories, ids));
+                  setState(() {});
+                },
+                builder: catTile,
+              ),
             ),
             Expanded(
               child: CustomScrollView(
@@ -684,12 +700,26 @@ class _BillingPageState extends State<BillingPage> {
                           mainAxisSpacing: 8,
                         ),
                         delegate: SliverChildBuilderDelegate(
-                          (context, i) => _ItemCard(
-                            item: e.value[i],
-                            draft: draft,
-                            purchase: purchase,
-                            width: cardW,
-                            stock: e.value[i].trackStock ? store.stockOf(e.value[i].id) : null,
+                          (context, i) => HoldDrag(
+                            id: e.value[i].id,
+                            group: e.key,
+                            enabled: owner,
+                            size: Size(cardW, cardH),
+                            onDrop: (dragged) {
+                              final ids =
+                                  moveOnto([for (final x in e.value) x.id], dragged, e.value[i].id);
+                              store.setItemOrder(mergeOrder(
+                                  [for (final x in store.orderedItems(store.items)) x.id], ids));
+                              setState(() {});
+                            },
+                            child: _ItemCard(
+                              item: e.value[i],
+                              draft: draft,
+                              purchase: purchase,
+                              width: cardW,
+                              stock: e.value[i].trackStock ? store.stockOf(e.value[i].id) : null,
+                              holdToDrag: owner,
+                            ),
                           ),
                           childCount: e.value.length,
                         ),
@@ -1121,12 +1151,14 @@ class _ItemCard extends StatelessWidget {
   final bool purchase;
   final double width;
   final int? stock;
+  final bool holdToDrag; // owner: holding moves the item instead of reducing it
   const _ItemCard(
       {required this.item,
       required this.draft,
       required this.purchase,
       required this.width,
-      this.stock});
+      this.stock,
+      this.holdToDrag = false});
 
   Future<int?> _ask(BuildContext context, String title, String initial, bool money) async {
     final c = TextEditingController(text: initial);
@@ -1209,7 +1241,9 @@ class _ItemCard extends StatelessWidget {
           HapticFeedback.selectionClick();
           draft.add(item, purchase: purchase);
         },
-        onLongPress: on && qty > draft.lockedOf(item.id) ? () => draft.change(item.id, -1) : null,
+        onLongPress: !holdToDrag && qty > draft.lockedOf(item.id)
+            ? () => draft.change(item.id, -1)
+            : null,
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: Column(children: [
@@ -1217,16 +1251,18 @@ class _ItemCard extends StatelessWidget {
               ItemThumb(item, size: imgSize),
               if (on && draft.lockedOf(item.id) > 0)
                 Positioned(
-                  right: 0,
+                  left: 0,
                   top: 0,
                   child: Container(
-                    padding: const EdgeInsets.all(2),
-                    color: Colors.black54,
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                    color: Colors.black87,
                     child: Text('${draft.lockedOf(item.id)} sent',
-                        style: const TextStyle(color: Colors.white, fontSize: 10)),
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
                   ),
-                )
-              else if (on)
+                ),
+              // Removes only what was added now; what the kitchen already has stays.
+              if (qty > draft.lockedOf(item.id))
                 Positioned(
                   right: 0,
                   top: 0,

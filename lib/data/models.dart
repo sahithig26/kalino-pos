@@ -565,7 +565,8 @@ class Expense {
 class TableOrder {
   final String id;
   final String table;
-  final int startedAt;
+  int startedAt;
+  final bool part; // made with SPLIT ("TABLE 1-B"): stays listed even while empty
   List<SaleLine> lines;
   Map<String, int> sent; // itemId -> qty already sent to kitchen
   String? partyId;
@@ -586,6 +587,7 @@ class TableOrder {
     this.lockedBy = '',
     this.lockedLabel = '',
     this.lockedAt = 0,
+    this.part = false,
     List<String>? kotIds,
   })  : lines = lines ?? [],
         sent = sent ?? {},
@@ -620,6 +622,7 @@ class TableOrder {
         'lockedBy': lockedBy,
         'lockedLabel': lockedLabel,
         'lockedAt': lockedAt,
+        'part': part,
         'kotIds': kotIds,
       };
 
@@ -635,6 +638,7 @@ class TableOrder {
         lockedBy: _s(m['lockedBy']),
         lockedLabel: _s(m['lockedLabel']),
         lockedAt: _i(m['lockedAt']),
+        part: _b(m['part']),
         kotIds: _strings(m['kotIds']),
       );
 }
@@ -761,6 +765,33 @@ List<Kot> kotsOfBill(
       .toList();
 }
 
+/// Keys in the saved order first, then the rest as they come.
+List<String> orderKeys(Iterable<String> keys, List<String> order) {
+  final all = keys.toSet();
+  final known = order.where(all.contains).toSet();
+  return [...known, ...all.where((k) => !known.contains(k))];
+}
+
+/// New full order after only some of it (a filtered list) was rearranged:
+/// the moved ones share the places they already had; the others stay put.
+List<String> mergeOrder(List<String> full, List<String> moved) {
+  final set = moved.toSet();
+  final next = moved.iterator;
+  return [
+    for (final id in full)
+      if (set.contains(id) && next.moveNext()) next.current else id,
+  ];
+}
+
+/// [dragged] takes the place of [target]; the ones in between move along.
+List<String> moveOnto(List<String> ids, String dragged, String target) {
+  final to = ids.indexOf(target);
+  if (to < 0 || !ids.contains(dragged) || dragged == target) return [...ids];
+  return [...ids]
+    ..remove(dragged)
+    ..insert(to, dragged);
+}
+
 /// Food delivery apps, known by the party name.
 bool isZomatoName(String name) => name.toLowerCase().contains('zomato');
 bool isDeliveryAppName(String name) =>
@@ -798,6 +829,9 @@ class Settings {
   List<String> partyOrder; // custom order of parties (tables) on the sale screen
   List<String> itemOrder; // custom order of items (billing grid, item-wise report)
   Map<String, int> biryaniIn; // 'yyyy-mm-dd' -> biryanis made that day
+  List<String> catOrder; // custom order of item categories
+  List<String> cardOrder; // custom order of the home page cards
+  List<String> noteOrder; // custom order of the KOT notes
   List<String> kotNotes; // notes added with "+ NEW NOTE"
 
   Settings({
@@ -824,6 +858,9 @@ class Settings {
     List<String>? partyOrder,
     List<String>? itemOrder,
     Map<String, int>? biryaniIn,
+    List<String>? catOrder,
+    List<String>? cardOrder,
+    List<String>? noteOrder,
     List<String>? kotNotes,
   })  : itemCats = itemCats ?? [],
         partyCats = partyCats ?? [],
@@ -831,6 +868,9 @@ class Settings {
         partyOrder = partyOrder ?? [],
         itemOrder = itemOrder ?? [],
         biryaniIn = biryaniIn ?? {},
+        catOrder = catOrder ?? [],
+        cardOrder = cardOrder ?? [],
+        noteOrder = noteOrder ?? [],
         kotNotes = kotNotes ?? [];
 
   Map<String, Object?> toMap() => {
@@ -857,6 +897,9 @@ class Settings {
         'partyOrder': partyOrder,
         'itemOrder': itemOrder,
         'biryaniIn': biryaniIn,
+        'catOrder': catOrder,
+        'cardOrder': cardOrder,
+        'noteOrder': noteOrder,
         'kotNotes': kotNotes,
       };
 
@@ -886,6 +929,9 @@ class Settings {
         biryaniIn: {
           for (final e in ((m['biryaniIn'] as Map?) ?? const {}).entries) '${e.key}': _i(e.value)
         },
+        catOrder: _strings(m['catOrder']),
+        cardOrder: _strings(m['cardOrder']),
+        noteOrder: _strings(m['noteOrder']),
         kotNotes: _strings(m['kotNotes']),
       );
 

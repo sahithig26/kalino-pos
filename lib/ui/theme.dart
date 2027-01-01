@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-const appVersion = '1.2.0';
+const appVersion = '1.5.0';
 
 /// Colours taken from the EZO screens the owner shared.
 class Ezo {

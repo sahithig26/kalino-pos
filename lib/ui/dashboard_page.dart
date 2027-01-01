@@ -52,11 +52,6 @@ class _DashboardPageState extends State<DashboardPage> {
     bool isOnline(Sale v) => v.partyId != null && store.partyById(v.partyId)?.online == true;
     final todayOnlineSales = todaySales.where(isOnline).toList();
     final todayOnline = todayOnlineSales.fold<int>(0, (a, v) => a + v.totals.total);
-    final monthStart = DateTime(DateTime.now().year, DateTime.now().month);
-    final monthOnlineSales = store.vouchers
-        .where((v) =>
-            v.kind == VKind.sale && v.counts && !v.dateTime.isBefore(monthStart) && isOnline(v))
-        .toList();
     final todayDiscount = todaySales.fold<int>(0, (a, v) => a + v.totals.discount);
     final discountBills = todaySales.where((v) => v.totals.discount > 0).length;
     final itemQty = todaySales.fold<int>(0, (a, v) => a + v.lines.fold<int>(0, (b, l) => b + l.qty));
@@ -67,6 +62,57 @@ class _DashboardPageState extends State<DashboardPage> {
         .where((v) => v.kind == VKind.sale && today.has(v.dateTime))
         .toList();
     final noPrinter = BtPrinter.supported && store.settings.printerMac.isEmpty;
+
+    final cards = <String, Widget>{
+      'sale': _TopCard(
+        title: 'Sale Today',
+        value: _hide ? '₹ ****' : '₹ ${_amt(todays - todayOnline)}',
+        sub: _hide
+            ? 'Cash **** · P.P ****'
+            : 'Cash ${_amt(todayCash)} · P.P ${_amt(todayUpi)}',
+        border: Ezo.purple,
+        width: 190,
+        onTap: () => currentDest.value = Dest.sales,
+      ),
+      'swiggyDay': _appCard(false, todayOnlineSales),
+      'zomatoDay': _appCard(true, todayOnlineSales),
+      'kot': _TopCard(
+        title: 'KOT List Sale',
+        value: _hide ? '₹ ****' : '₹ ${_amt(kotTotal)}',
+        sub: '${todayKots.length} KOTs today',
+        border: const Color(0xFFF39C12),
+        onTap: () => currentDest.value = Dest.kots,
+      ),
+      'biryani': _TopCard(
+        title: 'Biryanis Out/In',
+        value: '$biryaniOut/$biryaniIn',
+        sub: biryaniIn == 0
+            ? 'Tap to enter made today'
+            : biryaniIn - biryaniOut >= 0
+                ? '${biryaniIn - biryaniOut} left'
+                : '${biryaniOut - biryaniIn} over',
+        border: const Color(0xFFE53935),
+        onTap: () => _biryaniIn(context, store),
+      ),
+      'items': _TopCard(
+        title: 'Item Wise Sale',
+        value: '$itemQty items',
+        sub: 'Today · tap for calendar',
+        border: Ezo.green,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => const SimpleReportPage(
+                title: 'Item Wise Sale', builder: ReportsPage.itemSaleReport))),
+      ),
+      'discount': _TopCard(
+        title: 'Discount Today',
+        value: _hide ? '₹ ****' : '₹ ${_amt(todayDiscount)}',
+        sub: '$discountBills bills',
+        border: Colors.deepOrange,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => const SimpleReportPage(
+                title: 'Discount Report', builder: ReportsPage.discountReport))),
+      ),
+    };
 
     return Scaffold(
       backgroundColor: Ezo.bg,
@@ -105,61 +151,16 @@ class _DashboardPageState extends State<DashboardPage> {
             }),
           SizedBox(
             height: 118,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
+            child: DragList(
+              axis: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-              children: [
-                _TopCard(
-                  title: 'Sale Today',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(todays - todayOnline)}',
-                  sub: _hide
-                      ? 'Cash **** · P.P ****'
-                      : 'Cash ${_amt(todayCash)} · P.P ${_amt(todayUpi)}',
-                  border: Ezo.purple,
-                  width: 190,
-                  onTap: () => currentDest.value = Dest.sales,
-                ),
-                for (final zomato in const [false, true]) ...[
-                  _appCard(zomato, todayOnlineSales, month: false),
-                  _appCard(zomato, monthOnlineSales, month: true),
-                ],
-                _TopCard(
-                  title: 'KOT List Sale',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(kotTotal)}',
-                  sub: '${todayKots.length} KOTs today',
-                  border: const Color(0xFFF39C12),
-                  onTap: () => currentDest.value = Dest.kots,
-                ),
-                _TopCard(
-                  title: 'Biryanis Out/In',
-                  value: '$biryaniOut/$biryaniIn',
-                  sub: biryaniIn == 0
-                      ? 'Tap to enter made today'
-                      : biryaniIn - biryaniOut >= 0
-                          ? '${biryaniIn - biryaniOut} left'
-                          : '${biryaniOut - biryaniIn} over',
-                  border: const Color(0xFFE53935),
-                  onTap: () => _biryaniIn(context, store),
-                ),
-                _TopCard(
-                  title: 'Item Wise Sale',
-                  value: '$itemQty items',
-                  sub: 'Today · tap for calendar',
-                  border: Ezo.green,
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const SimpleReportPage(
-                          title: 'Item Wise Sale', builder: ReportsPage.itemSaleReport))),
-                ),
-                _TopCard(
-                  title: 'Discount Today',
-                  value: _hide ? '₹ ****' : '₹ ${_amt(todayDiscount)}',
-                  sub: '$discountBills bills',
-                  border: Colors.deepOrange,
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const SimpleReportPage(
-                          title: 'Discount Report', builder: ReportsPage.discountReport))),
-                ),
-              ],
+              ids: orderKeys(cards.keys, store.settings.cardOrder),
+              enabled: store.isOwner, // hold a card and drag it sideways
+              onOrder: (ids) {
+                store.setCardOrder(ids);
+                setState(() {});
+              },
+              builder: (id) => cards[id]!,
             ),
           ),
           const Padding(
@@ -263,23 +264,21 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  /// Swiggy / Zomato card: today's or this month's orders. Tap for the full list.
-  Widget _appCard(bool zomato, List<Sale> online, {required bool month}) {
+  /// Swiggy / Zomato card: today's orders. Tap for the list, with a filter for
+  /// this month, all and other periods.
+  Widget _appCard(bool zomato, List<Sale> online) {
     final app = zomato ? 'Zomato' : 'Swiggy';
     final l = online.where((v) => ReportsPage.isZomatoSale(StoreScope.of(context), v) == zomato);
     final total = l.fold<int>(0, (a, v) => a + v.totals.total);
     return _TopCard(
-      title: month ? '$app This Month' : '$app Sale Today',
+      title: '$app Sale Today',
       value: _hide ? '₹ ****' : '₹ ${_amt(total)}',
-      sub: month ? '${l.length} orders this month' : '${l.length} orders · not in counter',
+      sub: '${l.length} orders · not in counter',
       border: zomato ? const Color(0xFFE23744) : const Color(0xFFFF7A00),
       onTap: () => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => SimpleReportPage(
-                title: month ? '$app Monthly Sale' : '$app Daily Sale',
-                builder: month
-                    ? (zomato ? ReportsPage.zomatoMonthly : ReportsPage.swiggyMonthly)
-                    : (zomato ? ReportsPage.zomatoDaily : ReportsPage.swiggyDaily),
-                range: month ? Range.month : Range.today,
+                title: '$app Sale',
+                builder: zomato ? ReportsPage.zomatoDaily : ReportsPage.swiggyDaily,
               ))),
     );
   }

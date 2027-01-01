@@ -146,7 +146,8 @@ class AppStore extends ChangeNotifier {
   // ================================================================ Items
   List<String> get categories {
     final set = <String>{for (final i in items) i.category, ...settings.itemCats};
-    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final byName = set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return orderKeys(byName, settings.catOrder);
   }
 
   List<String> get partyCategories {
@@ -181,7 +182,8 @@ class AppStore extends ChangeNotifier {
       await saveItem(i);
     }
     final s = settings.copy()
-      ..itemCats = [for (final c in settings.itemCats) c == from ? t : c];
+      ..itemCats = [for (final c in settings.itemCats) c == from ? t : c]
+      ..catOrder = [for (final c in settings.catOrder) c == from ? t : c];
     await saveSettings(s);
   }
 
@@ -606,6 +608,20 @@ class AppStore extends ChangeNotifier {
     return '$base-${newId()}';
   }
 
+  /// SPLIT: a new empty part of the same table, for another order. Nothing is
+  /// moved. It goes away when its own bill is saved.
+  Future<TableOrder> addTablePart(TableOrder t) async {
+    final p = TableOrder(
+      id: newId(),
+      table: nextSplitName(t),
+      startedAt: DateTime.now().millisecondsSinceEpoch,
+      partyId: t.partyId ?? (partyById(t.table) != null ? t.table : null),
+      part: true,
+    );
+    await saveTable(p);
+    return p;
+  }
+
   TableOrder? tableOrder(String table) {
     for (final t in openTables) {
       if (t.table == table) return t;
@@ -619,7 +635,7 @@ class AppStore extends ChangeNotifier {
           id: newId(), table: table, startedAt: DateTime.now().millisecondsSinceEpoch);
 
   Future<void> saveTable(TableOrder t) async {
-    if (t.lines.isEmpty && t.sent.isEmpty) {
+    if (t.lines.isEmpty && t.sent.isEmpty && !t.part) {
       openTables.removeWhere((e) => e.id == t.id);
       await _tablesStore.record(t.id).delete(_db);
       _remove('tables', t.id);
@@ -761,8 +777,18 @@ class AppStore extends ChangeNotifier {
   Future<void> setPartyOrder(List<String> ids) async => saveSettings(settings.copy()..partyOrder = ids);
   Future<void> setItemOrder(List<String> ids) async => saveSettings(settings.copy()..itemOrder = ids);
 
+  Future<void> setCatOrder(List<String> names) async =>
+      saveSettings(settings.copy()..catOrder = names);
+  Future<void> setCardOrder(List<String> ids) async =>
+      saveSettings(settings.copy()..cardOrder = ids);
+
   /// Notes offered for a KOT: the ready-made ones, then the restaurant's own.
-  List<String> get kotNotes => {...defaultKotNotes, ...settings.kotNotes}.toList();
+  /// (in the owner's order, if changed).
+  List<String> get kotNotes =>
+      orderKeys({...defaultKotNotes, ...settings.kotNotes}, settings.noteOrder);
+
+  Future<void> setNoteOrder(List<String> notes) async =>
+      saveSettings(settings.copy()..noteOrder = notes);
 
   Future<void> addKotNote(String text) async {
     final n = text.trim();

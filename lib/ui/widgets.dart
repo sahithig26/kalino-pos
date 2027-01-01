@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../util/format.dart';
 
@@ -208,3 +211,156 @@ Future<DateTime?> pickDate(BuildContext context, DateTime initial) => showDatePi
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 365)),
     );
+
+/// A list you rearrange by press-and-hold, then drag. Nothing to open or save:
+/// [onOrder] gets the new order as soon as the item is dropped.
+class DragList extends StatelessWidget {
+  final List<String> ids;
+  final Widget Function(String id) builder;
+  final void Function(List<String> ids) onOrder;
+  final bool enabled;
+  final Widget? header;
+  final Widget? footer;
+  final EdgeInsets padding;
+  final Axis axis;
+  const DragList({
+    super.key,
+    required this.ids,
+    required this.builder,
+    required this.onOrder,
+    required this.enabled,
+    required this.padding,
+    this.header,
+    this.footer,
+    this.axis = Axis.vertical,
+  });
+
+  @override
+  Widget build(BuildContext context) => ReorderableListView.builder(
+        buildDefaultDragHandles: false,
+        scrollDirection: axis,
+        padding: padding,
+        header: header,
+        footer: footer,
+        itemCount: ids.length,
+        itemBuilder: (context, i) => enabled
+            ? ReorderableDelayedDragStartListener(
+                key: ValueKey(ids[i]), index: i, child: builder(ids[i]))
+            : KeyedSubtree(key: ValueKey(ids[i]), child: builder(ids[i])),
+        onReorderStart: (_) => HapticFeedback.mediumImpact(),
+        onReorder: (from, to) {
+          final l = [...ids];
+          final moved = l.removeAt(from);
+          l.insert(to > from ? to - 1 : to, moved);
+          onOrder(l);
+        },
+      );
+}
+
+/// One quiet line that tells the owner how to change the order.
+class DragHint extends StatelessWidget {
+  const DragHint({super.key});
+  @override
+  Widget build(BuildContext context) => const Padding(
+        padding: EdgeInsets.fromLTRB(4, 4, 4, 2),
+        child: Text('Hold and drag to change the order',
+            style: TextStyle(fontSize: 12, color: Colors.black54)),
+      );
+}
+
+/// Press-and-hold dragging for things in a grid or in rows of chips, where
+/// [DragList] can't be used. Drop one on another of the same [group] to take its
+/// place; near the top or bottom edge the page scrolls by itself.
+class HoldDrag extends StatefulWidget {
+  final String id;
+  final String group;
+  final bool enabled;
+  final Size? size; // size of the picture under the finger
+  final void Function(String dragged) onDrop;
+  final Widget child;
+  const HoldDrag({
+    super.key,
+    required this.id,
+    required this.group,
+    required this.enabled,
+    required this.onDrop,
+    required this.child,
+    this.size,
+  });
+  @override
+  State<HoldDrag> createState() => _HoldDragState();
+}
+
+class _HoldDragState extends State<HoldDrag> with AutomaticKeepAliveClientMixin {
+  Timer? _timer;
+  ScrollableState? _scrollable;
+  double? _y;
+
+  /// Stays alive while dragged, even if the page scrolls far away from it.
+  @override
+  bool get wantKeepAlive => _timer != null;
+
+  void _start() {
+    _y = null;
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 16), (_) => _edgeScroll());
+    updateKeepAlive();
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+    updateKeepAlive();
+  }
+
+  void _edgeScroll() {
+    final s = _scrollable, y = _y;
+    if (s == null || y == null || !s.mounted) return;
+    final box = s.context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    const edge = 60.0;
+    final step = y < top + edge ? -9.0 : (y > top + box.size.height - edge ? 9.0 : 0.0);
+    if (step == 0) return;
+    final p = s.position;
+    final to = (p.pixels + step).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+    if (to != p.pixels) p.jumpTo(to);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (!widget.enabled) return widget.child;
+    _scrollable = Scrollable.maybeOf(context);
+    return DragTarget<(String, String)>(
+      onWillAcceptWithDetails: (d) => d.data.$1 == widget.group && d.data.$2 != widget.id,
+      onAcceptWithDetails: (d) => widget.onDrop(d.data.$2),
+      builder: (context, over, _) => LongPressDraggable<(String, String)>(
+        data: (widget.group, widget.id),
+        onDragStarted: _start,
+        onDragUpdate: (d) => _y = d.globalPosition.dy,
+        onDragEnd: (_) => _stop(),
+        feedback: Material(
+          elevation: 8,
+          color: Colors.transparent,
+          child: SizedBox(
+              width: widget.size?.width, height: widget.size?.height, child: widget.child),
+        ),
+        childWhenDragging: Opacity(opacity: .3, child: widget.child),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: over.isEmpty ? null : Border.all(color: const Color(0xFF1D9E75), width: 4),
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}

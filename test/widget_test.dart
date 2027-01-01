@@ -193,4 +193,30 @@ void main() {
     expect(isDeliveryAppName('Zomato Kalino'), true);
     expect(isDeliveryAppName('Table 1'), false);
   });
+
+  test('rearranging keeps every item and only moves the visible ones', () {
+    expect(orderKeys(['a', 'b', 'c'], ['c', 'gone', 'a']), ['c', 'a', 'b']);
+    expect(orderKeys(['a', 'b'], const []), ['a', 'b']);
+    // Only b and d are visible (filtered) and were swapped.
+    expect(mergeOrder(['a', 'b', 'c', 'd'], ['d', 'b']), ['a', 'd', 'c', 'b']);
+    expect(mergeOrder(['a', 'b', 'c'], ['c', 'a', 'b']), ['c', 'a', 'b']);
+    final s = Settings(catOrder: ['x'], cardOrder: ['kot']).copy();
+    expect(s.catOrder, ['x']);
+    expect(s.cardOrder, ['kot']);
+  });
+
+  test('dropping one item on another takes its place', () {
+    expect(moveOnto(['a', 'b', 'c', 'd'], 'a', 'c'), ['b', 'c', 'a', 'd']);
+    expect(moveOnto(['a', 'b', 'c', 'd'], 'd', 'b'), ['a', 'd', 'b', 'c']);
+    expect(moveOnto(['a', 'b'], 'x', 'b'), ['a', 'b']);
+    expect(Settings(noteOrder: ['Less spicy']).copy().noteOrder, ['Less spicy']);
+  });
+
+  test('an empty split part is remembered', () {
+    final t = TableOrder(id: 't', table: 'TABLE 1-B', startedAt: 0, partyId: 'p', part: true);
+    final back = TableOrder.fromMap(t.toMap());
+    expect(back.part, true);
+    expect(back.partyId, 'p');
+    expect(TableOrder.fromMap({'id': 'x', 'table': 'p'}).part, false);
+  });
 }

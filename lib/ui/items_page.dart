@@ -34,7 +34,9 @@ class _ItemsPageState extends State<ItemsPage> {
     final store = StoreScope.of(context);
     final cats = store.categories;
     final q = _q.toLowerCase();
-    final list = store.items.where((i) {
+    // Your own order, the same as on the billing screen.
+    final ordered = store.orderedItems(store.items);
+    final list = ordered.where((i) {
       final f = switch (_filter) {
         'All' => true,
         'Favourites' => i.favourite,
@@ -43,8 +45,8 @@ class _ItemsPageState extends State<ItemsPage> {
         _ => i.category == _filter,
       };
       return f && (q.isEmpty || i.name.toLowerCase().contains(q) || i.barcode.contains(q));
-    }).toList()
-      ..sort((a, b) => (b.favourite ? 1 : 0) - (a.favourite ? 1 : 0));
+    }).toList();
+    final byId = {for (final i in list) i.id: i};
 
     return AppPage(
       title: _tab == 0 ? 'Item List' : 'Item Categories List',
@@ -52,10 +54,9 @@ class _ItemsPageState extends State<ItemsPage> {
         if (store.isOwner)
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white),
-            onSelected: (v) => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => v == 'arrange' ? const ArrangeItemsPage() : const BiryaniCountsPage())),
+            onSelected: (_) => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const BiryaniCountsPage())),
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'arrange', child: Text('Swap / arrange items')),
               PopupMenuItem(value: 'biryani', child: Text('Biryani counts')),
             ],
           ),
@@ -69,53 +70,49 @@ class _ItemsPageState extends State<ItemsPage> {
           ),
       ],
       body: Stack(children: [
-        ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 110), children: [
-          EzoTabs(
-            labels: ['INVENTORY (${store.items.length})', 'CATEGORIES (${cats.length})'],
-            index: _tab,
-            onChanged: (i) => setState(() => _tab = i),
-          ),
-          const SizedBox(height: 12),
-          if (_tab == 0) ...[
-            if (_searching)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: TextField(
-                  autofocus: true,
-                  decoration: ezoField('Search name or barcode', suffix: const Icon(Icons.search)),
-                  onChanged: (v) => setState(() => _q = v),
-                ),
-              ),
-            EzoFilterBox(
-              value: _filter,
-              options: ['All', 'Favourites', 'Low stock', 'Hidden', ...cats],
-              onChanged: (v) => setState(() => _filter = v),
+        DragList(
+          key: ValueKey(_tab),
+          ids: _tab == 0 ? [for (final i in list) i.id] : cats,
+          enabled: store.isOwner,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 110),
+          onOrder: (ids) {
+            if (_tab == 0) {
+              store.setItemOrder(mergeOrder([for (final i in ordered) i.id], ids));
+            } else {
+              store.setCatOrder(ids);
+            }
+            setState(() {});
+          },
+          header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            EzoTabs(
+              labels: ['INVENTORY (${store.items.length})', 'CATEGORIES (${cats.length})'],
+              index: _tab,
+              onChanged: (i) => setState(() => _tab = i),
             ),
-            const SizedBox(height: 14),
-            if (list.isEmpty) const EmptyState(Icons.restaurant_menu, 'No items'),
-            for (final i in list) ItemCard(item: i),
-          ] else ...[
-            for (final c in cats)
-              CategoryRow(
-                name: c,
-                count: store.items.where((i) => i.category == c).length,
-                onEdit: store.isOwner
-                    ? () async {
-                        final n = await askText(context, 'Rename category', c);
-                        if (n != null) await store.renameItemCategory(c, n);
-                      }
-                    : null,
-                onDelete: store.isOwner && c != 'General'
-                    ? () async {
-                        if (await confirm(context, 'Delete category?',
-                            'Items in "$c" will move to General.', yes: 'Delete')) {
-                          await store.deleteItemCategory(c);
-                        }
-                      }
-                    : null,
+            const SizedBox(height: 12),
+            if (_tab == 0) ...[
+              if (_searching)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    autofocus: true,
+                    decoration: ezoField('Search name or barcode', suffix: const Icon(Icons.search)),
+                    onChanged: (v) => setState(() => _q = v),
+                  ),
+                ),
+              EzoFilterBox(
+                value: _filter,
+                options: ['All', 'Favourites', 'Low stock', 'Hidden', ...cats],
+                onChanged: (v) => setState(() => _filter = v),
               ),
-          ],
-        ]),
+              const SizedBox(height: 14),
+              if (list.isEmpty) const EmptyState(Icons.restaurant_menu, 'No items'),
+            ],
+            if (store.isOwner) const DragHint(),
+            const SizedBox(height: 4),
+          ]),
+          builder: (id) => _tab == 0 ? ItemCard(item: byId[id]!) : _category(store, id),
+        ),
         if (store.isOwner)
           Positioned(
             right: 16,
@@ -132,6 +129,25 @@ class _ItemsPageState extends State<ItemsPage> {
       ]),
     );
   }
+
+  Widget _category(AppStore store, String c) => CategoryRow(
+        name: c,
+        count: store.items.where((i) => i.category == c).length,
+        onEdit: store.isOwner
+            ? () async {
+                final n = await askText(context, 'Rename category', c);
+                if (n != null) await store.renameItemCategory(c, n);
+              }
+            : null,
+        onDelete: store.isOwner && c != 'General'
+            ? () async {
+                if (await confirm(context, 'Delete category?',
+                    'Items in "$c" will move to General.', yes: 'Delete')) {
+                  await store.deleteItemCategory(c);
+                }
+              }
+            : null,
+      );
 }
 
 /// Item thumbnail (stored image or a placeholder).
