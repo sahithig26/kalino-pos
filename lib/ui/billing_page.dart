@@ -397,6 +397,14 @@ class _BillingPageState extends State<BillingPage> {
     );
   }
 
+  /// Closes this page once. Does nothing if Back already closed it while a
+  /// save was still running, so the screen underneath is never closed too.
+  void _close([bool? result]) {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent || route.isFirst) return;
+    Navigator.of(context).pop(result);
+  }
+
   /// Back pressed without HOLD or SAVE: new items still go to the kitchen.
   Future<void> _leftWithoutHold() async {
     final store = _store;
@@ -577,7 +585,7 @@ class _BillingPageState extends State<BillingPage> {
     if (!mounted) return;
     toast(context, '${store.orderLabel(p.table)} is ready for a new order');
     // Going back sends any new items of this table to the kitchen, as usual.
-    Navigator.of(context).pop();
+    _close();
   }
 
   /// Best sellers: only the starred items, all of them, in your own order.
@@ -1044,7 +1052,7 @@ class _BillingPageState extends State<BillingPage> {
     if (kot != null && _printOn) await PrintService.printKot(context, kot, store.settings);
     if (!mounted) return;
     // HOLD takes you back to the tables (party) list.
-    if (mode == BillMode.table) Navigator.of(context).pop();
+    if (mode == BillMode.table) _close();
     currentDest.value = Dest.tables;
   }
 
@@ -1135,7 +1143,7 @@ class _BillingPageState extends State<BillingPage> {
           '${kind.label} ${sale.no} ${mode == BillMode.edit ? 'updated' : 'saved'}  •  ${sale.payLabel}  •  ${money(sale.totals.total)}');
       if (kot != null && print) await PrintService.printKot(context, kot, st);
       if (print && mounted) await PrintService.printSale(context, sale, st);
-      if (mounted && mode != BillMode.quick) Navigator.of(context).pop(true);
+      if (mounted && mode != BillMode.quick) _close(true);
     } catch (e) {
       if (mounted) toast(context, 'Could not save: $e');
     } finally {

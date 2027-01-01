@@ -47,6 +47,9 @@ final shellKey = GlobalKey<ScaffoldState>();
 const wideBreakpoint = 900.0;
 bool isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= wideBreakpoint;
 
+/// True on the main screens, false on pages opened on top of them.
+bool isFirstRoute(BuildContext context) => ModalRoute.of(context)?.isFirst ?? true;
+
 /// Screens visited, so Back goes step by step.
 final _history = <Dest>[];
 Dest _lastDest = Dest.dashboard;
@@ -266,8 +269,11 @@ class AppPage extends StatelessWidget {
       appBar: EzoBar(
         title: title,
         actions: actions,
-        onBack: Navigator.of(context).canPop()
-            ? () => Navigator.of(context).pop()
+        // Main screens step back with goBack(). Never pop the first route: this
+        // page can be rebuilt while a bill is open on top of it, so canPop()
+        // is not safe here (popping the first route leaves a black screen).
+        onBack: !isFirstRoute(context)
+            ? () => Navigator.of(context).maybePop()
             : wide
                 ? null
                 : () => goBack(),
@@ -293,7 +299,7 @@ class EzoBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final st = store.settings;
-    final canPop = Navigator.of(context).canPop();
+    final canPop = !isFirstRoute(context);
     return AppBar(
       toolbarHeight: 58,
       backgroundColor: Ezo.header,
